@@ -9,14 +9,11 @@ import {
   type ControllerInitOptions,
 } from "../modules/runController.js";
 import { createScreenCityDetail } from "../modules/screenCityDetail.js";
-import { createScreenCodex } from "../modules/screenCodex.js";
 import { createScreenCompany } from "../modules/screenCompany.js";
 import { createScreenEventsPanel } from "../modules/screenEventsPanel.js";
-import { createScreenOnboarding } from "../modules/screenOnboarding.js";
 import { createScreenRegionForRegion } from "../modules/screenRegion.js";
 import { createScreenRunResult } from "../modules/screenRunResult.js";
 import { createScreenTechTree } from "../modules/screenTechTree.js";
-import { createScreenWorldMap } from "../modules/screenWorldMap.js";
 
 export type { GameAppContext, GameAppScreens } from "../modules/gameContext.js";
 
@@ -41,11 +38,8 @@ export function createGameApp(options: GameAppOptions = {}): GameAppContext {
     company: createScreenCompany(controller, adProvider),
     tech: createScreenTechTree(controller, adProvider),
     region: (regionId = "MAP-01") => createScreenRegionForRegion(controller, regionId),
-    world: createScreenWorldMap(controller),
     events: createScreenEventsPanel(controller),
-    onboarding: createScreenOnboarding(controller),
-    runResult: createScreenRunResult(controller),
-    codex: createScreenCodex(controller)
+    runResult: createScreenRunResult(controller)
   };
 
   return {

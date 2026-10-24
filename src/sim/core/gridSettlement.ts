@@ -1,5 +1,6 @@
 import type { ConfigRepo } from "../config/configRepo.js";
 import type { GameState } from "../types/gameState.js";
+import { aggregateDemandMult } from "../systems/debuff.js";
 import { getCityResourceMultiplier } from "./cityEconomy.js";
 import {
   getFacilityEcoStatus,
@@ -40,6 +41,7 @@ export function syncOperableCities(state: GameState, config: ConfigRepo): void {
     state.cities[cityConfig.city_id] = {
       cityId: cityConfig.city_id,
       demandMw: cityConfig.base_demand_mw,
+      effectiveDemandMw: cityConfig.base_demand_mw,
       localSupplyMw: 0,
       effectiveSupplyMw: 0,
       netImportMw: 0,
@@ -95,6 +97,10 @@ export function syncGridLinkLosses(state: GameState, config: ConfigRepo): void {
 }
 
 export function recalcGridSupply(state: GameState, config: ConfigRepo): void {
+  const demandMult = aggregateDemandMult(state);
+  for (const city of Object.values(state.cities)) {
+    city.effectiveDemandMw = Math.max(1, Math.floor((city.demandMw * demandMult.num) / demandMult.den));
+  }
   const hasStorageBoost = hasStorageOutputBoost(state);
   const storageBoostTypes = new Set(["wind", "solar", "hydro"]);
   const localSupplyByCity = new Map<string, number>();
@@ -132,7 +138,7 @@ export function recalcGridSupply(state: GameState, config: ConfigRepo): void {
         islandSupply += localSupplyByCity.get(cityId) ?? 0;
         continue;
       }
-      islandDemand += state.cities[cityId].demandMw;
+      islandDemand += state.cities[cityId].effectiveDemandMw ?? state.cities[cityId].demandMw;
       islandSupply += localSupplyByCity.get(cityId) ?? 0;
     }
     for (const link of Object.values(state.gridLinks)) {
@@ -147,13 +153,14 @@ export function recalcGridSupply(state: GameState, config: ConfigRepo): void {
       const city = state.cities[cityId];
       if (!city) continue;
       const localSupply = localSupplyByCity.get(cityId) ?? 0;
-      const effectiveSupply = Math.floor(city.demandMw * islandRate);
+      const cityDemand = city.effectiveDemandMw ?? city.demandMw;
+      const effectiveSupply = Math.floor(cityDemand * islandRate);
       city.localSupplyMw = localSupply;
       city.effectiveSupplyMw = effectiveSupply;
       city.netImportMw = effectiveSupply - localSupply;
-      city.supplyRatio = city.demandMw <= 0
+      city.supplyRatio = cityDemand <= 0
         ? 0
-        : Math.min(1, Math.floor((effectiveSupply * 100) / city.demandMw) / 100);
+        : Math.min(1, Math.floor((effectiveSupply * 100) / cityDemand) / 100);
       city.cityFullyEcoSupply = localFullyEcoByCity.get(cityId) ?? true;
       city.ecoCapFactor = city.cityFullyEcoSupply ? 1 : 0.8;
     }

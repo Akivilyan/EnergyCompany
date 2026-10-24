@@ -21,11 +21,17 @@ describe("ScreenCityDetail", () => {
       "thermal"
     ]);
     expect(choice.value.candidates[0]).toMatchObject({
-      buildCost: 12,
+      buildCost: 150,
       buildMonths: 2,
-      effectiveOutputMw: 42,
-      monthlyOpex: 1,
+      effectiveOutputMw: 90,
+      monthlyOpex: 6,
       enabled: true
+    });
+    expect(choice.value.candidates[2]).toMatchObject({
+      facilityId: "thermal",
+      buildCost: 380,
+      enabled: false,
+      disabledReasonKey: "insufficient_funds"
     });
     expect(choice.value.buildSlotsMax).toBe(7);
   });
@@ -43,12 +49,13 @@ describe("ScreenCityDetail", () => {
       build.value.before.constructionQueueInCity + 1
     );
     expect(build.value.after.constructionProjects[0].slotId).toBe("slot-7");
-    expect(build.value.after.funds).toBe(191);
+    expect(build.value.after.funds).toBe(160);
   });
 
   it("uses one global three-project construction queue across cities", () => {
     const controller = createTestController(repoRoot);
     controller.state.companyLevel = 2;
+    controller.state.funds = 2000;
     syncOperableCities(controller.state, controller.config);
     const start = createScreenCityDetail(controller, "CITY-START");
     const city2 = createScreenCityDetail(controller, "CITY-MAP01-02");

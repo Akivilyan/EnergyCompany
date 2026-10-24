@@ -16,6 +16,17 @@ export function aggregateIncomeMult(state: GameState): { num: number; den: numbe
   return { num, den };
 }
 
+export function aggregateDemandMult(state: GameState): { num: number; den: number } {
+  if (state.activeDebuffs.length === 0) return { num: 1, den: 1 };
+  let num = 1;
+  let den = 1;
+  for (const d of state.activeDebuffs) {
+    num *= d.demandMultNum ?? 1;
+    den *= d.demandMultDen ?? 1;
+  }
+  return { num, den };
+}
+
 export function tickDebuffs(state: GameState): void {
   state.activeDebuffs = state.activeDebuffs
     .map((d) => ({ ...d, monthsRemaining: d.monthsRemaining - 1 }))
@@ -40,7 +51,9 @@ export function applyDisasterTrigger(
     buildDurationMultNum: disaster.build_duration_mult_num,
     buildDurationMultDen: disaster.build_duration_mult_den,
     researchDurationMultNum: disaster.research_duration_mult_num,
-    researchDurationMultDen: disaster.research_duration_mult_den
+    researchDurationMultDen: disaster.research_duration_mult_den,
+    demandMultNum: disaster.demand_mult_num ?? 1,
+    demandMultDen: disaster.demand_mult_den ?? 1
   };
   state.activeDebuffs.push(debuff);
   return penalty;

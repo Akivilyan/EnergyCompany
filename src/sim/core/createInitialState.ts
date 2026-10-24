@@ -23,6 +23,7 @@ export function createInitialState(
     [startCity.city_id]: {
       cityId: startCity.city_id,
       demandMw: startCity.base_demand_mw,
+      effectiveDemandMw: startCity.base_demand_mw,
       localSupplyMw: 0,
       effectiveSupplyMw: 0,
       netImportMw: 0,
@@ -64,6 +65,6 @@ export function createInitialState(
     disastersTriggered: [],
     acknowledgedDisasterSeqs: [],
     adsRemaining: 10,
-    incomePricePerMw: 1
+    incomePricePerMw: config.getIncomePricePerMw()
   };
 }

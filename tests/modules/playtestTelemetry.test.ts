@@ -35,7 +35,7 @@ describe("playtestTelemetry", () => {
     const controller = createTestController(repoRoot);
     const fail = controller.runCommand({
       type: "start_research",
-      techId: "storage_system_1"
+      techId: "grid_regional"
     });
     expect(fail.ok).toBe(false);
 

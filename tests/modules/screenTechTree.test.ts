@@ -80,6 +80,7 @@ describe("ScreenTechTree", () => {
 
   it("previews and applies thermal II to the existing city facility in one visible route", () => {
     const controller = createTestController(repoRoot);
+    controller.state.funds = 1000;
     const city = createScreenCityDetail(controller, "CITY-START");
     const queued = city.queueConstruction("thermal", 1, "slot-2");
     expect(queued.ok).toBe(true);
@@ -98,8 +99,8 @@ describe("ScreenTechTree", () => {
       currentTier: 1,
       unlockedTier: 2,
       affectedFacilityCount: 1,
-      currentOutputMw: 220,
-      projectedOutputMw: 440
+      currentOutputMw: 260,
+      projectedOutputMw: 520
     });
 
     const start = tech.startResearch("thermal_2");
@@ -110,24 +111,22 @@ describe("ScreenTechTree", () => {
     const month = city.advanceOneMonth();
     expect(month.ok).toBe(true);
     if (!month.ok) return;
-    expect(month.value.research.completed).toEqual([
-      { techId: "thermal_2", displayName: "火电·II" }
-    ]);
+    expect(month.value.research.completed).toEqual([{ techId: "thermal_2", displayName: "火电·II" }]);
     expect(month.value.research.activeAfter).toBeNull();
     expect(month.value.research.facilityTierChanges).toEqual([
       expect.objectContaining({
         facilityId: "thermal",
         tierBefore: 1,
         tierAfter: 2,
-        outputMwBefore: 220,
-        outputMwAfter: 440
+        outputMwBefore: 260,
+        outputMwAfter: 520
       })
     ]);
-    expect(month.value.after.effectiveSupplyMw).toBe(440);
+    expect(month.value.after.supplyRatio).toBe(1);
     expect(month.value.after.facilities[0]).toMatchObject({
       facilityId: "thermal",
       tier: 2,
-      outputMw: 440
+      outputMw: 520
     });
   });
 
@@ -194,85 +193,29 @@ describe("ScreenTechTree", () => {
 
     const snapshot = screen.getSnapshot();
     const wind2 = snapshot.technologies.find((item) => item.techId === "wind_2");
-    const storage1 = snapshot.technologies.find((item) => item.techId === "storage_system_1");
+    const gridRegional = snapshot.technologies.find((item) => item.techId === "grid_regional");
 
     expect(wind2?.status).toBe("unlocked");
     expect(wind2?.displayName).toBe("风电·II");
-    expect(storage1?.status).toBe("locked");
+    expect(gridRegional?.status).toBe("locked");
     expect(wind2?.effectSummary).toBe("wind tier <= 2");
     expect(wind2?.researchCost).toBe(32);
     expect(wind2?.researchMonths).toBe(1);
-    expect(snapshot.researchableTechIds).toEqual([
-      "eng_bulk_procure",
-      "hydro_2",
-      "solar_2",
-      "thermal_2",
-      "wind_2"
-    ]);
+    expect(snapshot.researchableTechIds).toEqual(["solar_2", "thermal_2", "wind_2"]);
   });
 
-  it("unlocks level-IV grid and eco technologies as research candidates", () => {
+  it("exposes the v0 engineering and grid effects for the demo branch", () => {
     const controller = createTestController(repoRoot);
     controller.state.companyLevel = 4;
     const screen = createScreenTechTree(controller);
 
     const snapshot = screen.getSnapshot();
-    const backbone = snapshot.technologies.find((item) => item.techId === "grid_backbone");
-    const ecoThermal = snapshot.technologies.find((item) => item.techId === "eco_thermal");
-    const ecoNuclear = snapshot.technologies.find((item) => item.techId === "eco_nuclear");
-
-    expect(backbone?.status).toBe("unlocked");
-    expect(ecoThermal?.status).toBe("unlocked");
-    expect(ecoNuclear?.status).toBe("unlocked");
-    expect(snapshot.researchableTechIds).toContain("grid_backbone");
-    expect(snapshot.researchableTechIds).toContain("eco_thermal");
-    expect(snapshot.researchableTechIds).toContain("eco_nuclear");
-    expect(ecoThermal?.effectSummary).toBe("thermal facilities become eco");
-    expect(ecoNuclear?.effectSummary).toBe("nuclear facilities become eco");
-  });
-
-  it("unlocks super hydro as a level-V hydro candidate", () => {
-    const controller = createTestController(repoRoot);
-    controller.state.companyLevel = 5;
-    const screen = createScreenTechTree(controller);
-
-    const snapshot = screen.getSnapshot();
-    const superHydro = snapshot.technologies.find((item) => item.techId === "super_hydro");
-
-    expect(superHydro?.status).toBe("unlocked");
-    expect(snapshot.researchableTechIds).toContain("super_hydro");
-    expect(superHydro?.effectSummary).toBe("super hydro slots +2");
-  });
-
-  it("exposes engineering tech effect summaries for demo branch pressure", () => {
-    const controller = createTestController(repoRoot);
-    controller.state.companyLevel = 5;
-    const screen = createScreenTechTree(controller);
-
-    const snapshot = screen.getSnapshot();
-    const cashflow = snapshot.technologies.find((item) => item.techId === "eng_cashflow");
-    const greenPr = snapshot.technologies.find((item) => item.techId === "eng_green_pr");
     const riskReserve = snapshot.technologies.find((item) => item.techId === "eng_risk_reserve");
+    const gridRegional = snapshot.technologies.find((item) => item.techId === "grid_regional");
 
-    expect(cashflow?.effectSummary).toBe("loan tier +1");
-    expect(greenPr?.effectSummary).toBe("eco city SV +5%");
+    expect(riskReserve?.status).toBe("unlocked");
     expect(riskReserve?.effectSummary).toBe("disaster cash -15%");
+    expect(gridRegional?.effectSummary).toBe("regional grid cost -25%");
   });
 
-  it("keeps wind_3 locked until storage_system_1 and wind_2 are both lit", () => {
-    const controller = createTestController(repoRoot);
-    controller.state.companyLevel = 3;
-    const screen = createScreenTechTree(controller);
-
-    let snapshot = screen.getSnapshot();
-    expect(snapshot.technologies.find((item) => item.techId === "wind_3")?.status).toBe("locked");
-
-    controller.state.litTechIds.push("storage_system_1");
-    snapshot = screen.getSnapshot();
-    expect(snapshot.technologies.find((item) => item.techId === "wind_3")?.status).toBe("locked");
-
-    controller.state.litTechIds.push("wind_2");
-    snapshot = screen.getSnapshot();
-    expect(snapshot.technologies.find((item) => item.techId === "wind_3")?.status).toBe("unlocked");
-  });
 });

@@ -43,7 +43,7 @@ export interface CompanyGrowthSnapshot {
   entries: {
     company: { unlocked: true; requiredLevel: 1 };
     technology: { unlocked: boolean; requiredLevel: 2 };
-    worldMap: { unlocked: boolean; requiredLevel: 2 };
+    region: { unlocked: boolean; requiredLevel: 3 };
   };
   cityBreakdown: CompanyExpCityBreakdown[];
   unlockMatrix: CompanyLevelUnlockRow[];
@@ -87,14 +87,16 @@ export function buildCompanyUnlockMatrix(
             kind: "entry",
             label: "科技研发入口",
             unlockLevel: level
-          },
-          {
-            id: "screen_world_map",
-            kind: "entry",
-            label: "起始省经营入口",
-            unlockLevel: level
           }
         );
+      }
+      if (level === 3) {
+        newlyUnlocked.push({
+          id: "screen_region",
+          kind: "entry",
+          label: "区域电网入口",
+          unlockLevel: level
+        });
       }
 
       for (const region of config.bundle.regions) {
@@ -186,7 +188,7 @@ export function buildCompanyGrowthSnapshot(
     entries: {
       company: { unlocked: true, requiredLevel: 1 },
       technology: { unlocked: state.companyLevel >= 2, requiredLevel: 2 },
-      worldMap: { unlocked: state.companyLevel >= 2, requiredLevel: 2 }
+      region: { unlocked: state.companyLevel >= 3, requiredLevel: 3 }
     },
     cityBreakdown,
     unlockMatrix,

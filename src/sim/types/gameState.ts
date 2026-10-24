@@ -26,6 +26,8 @@ export type OnboardingStepId =
 export interface ActiveDebuff {
   disasterSeq: number;
   monthsRemaining: number;
+  demandMultNum?: number;
+  demandMultDen?: number;
   incomeMultNum: number;
   incomeMultDen: number;
   buildDurationMultNum: number;
@@ -59,6 +61,8 @@ export interface FacilityRuntime {
 export interface CityRuntime {
   cityId: string;
   demandMw: number;
+  /** 灾害冲击后的当月需求；供能率、缺口与 UI 都按它计算。 */
+  effectiveDemandMw?: number;
   localSupplyMw: number;
   effectiveSupplyMw: number;
   netImportMw: number;

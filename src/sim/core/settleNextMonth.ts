@@ -154,8 +154,7 @@ function runM1(state: GameState, config: ConfigRepo): SettlementStepReport {
   });
 }
 
-function runM3(state: GameState): SettlementStepReport {
-  const completed: string[] = [];
+function runM3(state: GameState): SettlementStepReport {  const completed: string[] = [];
   for (const item of Object.values(state.researches)) {
     if (item.monthsRemaining > 0) {
       item.monthsRemaining -= 1;
@@ -171,6 +170,16 @@ function runM3(state: GameState): SettlementStepReport {
   return step("M3_research_progress", `completed=${completed.length}`, {
     research_queue_len: Object.keys(state.researches).length
   });
+}
+
+/** 城市需求随月份自然增长：供能率会因此回落，逼玩家持续扩容。 */
+function growCityDemand(state: GameState, config: ConfigRepo): void {
+  const bp = config.getCityDemandGrowthBp();
+  if (bp <= 0) return;
+  for (const city of Object.values(state.cities)) {
+    if (city.demandMw <= 0) continue;
+    city.demandMw = Math.max(1, Math.floor((city.demandMw * (10000 + bp)) / 10000));
+  }
 }
 
 export function settleNextMonth(
@@ -212,10 +221,12 @@ export function settleNextMonth(
   steps.push(runM1(next, config));
   syncFacilityRuntimeTiers(next, config);
   syncOperableCities(next, config);
+  growCityDemand(next, config);
   recalcGridSupply(next, config);
   steps.push(
     step("M4_supply_recalc", "supply ratios updated", {
-      supply_ratio: next.cities["CITY-START"]?.supplyRatio ?? 0
+      supply_ratio: next.cities["CITY-START"]?.supplyRatio ?? 0,
+      demand_start: next.cities["CITY-START"]?.demandMw ?? 0
     })
   );
 

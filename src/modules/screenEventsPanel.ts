@@ -14,6 +14,8 @@ export interface UpcomingDisasterEntry {
   isFinal: boolean;
   immediateCashPenalty: number;
   adjustedCashPenalty: number;
+  demandMultNum: number;
+  demandMultDen: number;
   cashPenaltyReduced: boolean;
   popupRequired: boolean;
 }
@@ -26,8 +28,11 @@ export interface ActiveDisasterEntry {
   examTier: number;
   monthsRemaining: number;
   isFinal: boolean;
+  cashPenalty: number;
   incomeMultNum: number;
   incomeMultDen: number;
+  demandMultNum: number;
+  demandMultDen: number;
   buildDurationMultNum: number;
   buildDurationMultDen: number;
   researchDurationMultNum: number;
@@ -188,6 +193,8 @@ export class ScreenEventsPanel {
           immediateCashPenalty: baseCashPenalty,
           adjustedCashPenalty,
           cashPenaltyReduced: adjustedCashPenalty < baseCashPenalty,
+          demandMultNum: disaster.demand_mult_num ?? 1,
+          demandMultDen: disaster.demand_mult_den ?? 1,
           popupRequired: disaster.popup_required ?? true
         });
         continue;
@@ -201,8 +208,14 @@ export class ScreenEventsPanel {
           examTier: disaster.exam_tier,
           monthsRemaining: activeDebuff.monthsRemaining,
           isFinal: disaster.is_final ?? false,
+          cashPenalty: getAdjustedDisasterPenalty(
+            this.controller,
+            Math.floor(disaster.immediate_cash_penalty * disasterCashMult)
+          ),
           incomeMultNum: activeDebuff.incomeMultNum,
           incomeMultDen: activeDebuff.incomeMultDen,
+          demandMultNum: activeDebuff.demandMultNum ?? 1,
+          demandMultDen: activeDebuff.demandMultDen ?? 1,
           buildDurationMultNum: activeDebuff.buildDurationMultNum,
           buildDurationMultDen: activeDebuff.buildDurationMultDen,
           researchDurationMultNum: activeDebuff.researchDurationMultNum,

@@ -95,7 +95,7 @@ describe("ScreenRegion PLAYABLE-CORE-04", () => {
 
     expect(snapshot.cities.find((city) => city.cityId === "CITY-MAP01-02")).toMatchObject({
       operable: true,
-      demandMw: 520,
+      demandMw: 240,
       netImportMw: 0
     });
     expect(candidate).toMatchObject({
@@ -111,12 +111,14 @@ describe("ScreenRegion PLAYABLE-CORE-04", () => {
   it("keeps a building link inactive, then finishes it and applies one island satisfaction rate", () => {
     const controller = createTestController();
     prepareRegionalGrid(controller);
+    controller.state.cities["CITY-START"].demandMw = 500;
+    controller.state.cities["CITY-MAP01-02"].demandMw = 500;
     controller.state.facilities["fac-regional-source"] = {
       id: "fac-regional-source",
       cityId: "CITY-START",
       facilityId: "wind",
       tier: 1,
-      outputMw: 920,
+      outputMw: 600,
       monthlyOpex: 0,
       monthlyFuel: 0,
       isEco: true,
@@ -125,7 +127,7 @@ describe("ScreenRegion PLAYABLE-CORE-04", () => {
     expect(controller.runNextMonth().ok).toBe(true);
     const screen = createScreenRegion(controller);
     const isolated = screen.getSnapshot();
-    expect(isolated.cities.find((city) => city.cityId === "CITY-START")?.supplyRatio).toBe(0.69);
+    expect(isolated.cities.find((city) => city.cityId === "CITY-START")?.supplyRatio).toBe(1);
     expect(isolated.cities.find((city) => city.cityId === "CITY-MAP01-02")?.supplyRatio).toBe(0);
 
     const queued = screen.queueGridLink("CITY-START", "CITY-MAP01-02", "region");
@@ -149,8 +151,8 @@ describe("ScreenRegion PLAYABLE-CORE-04", () => {
       monthsRemaining: 0,
       lossMw: 125
     });
-    expect(start?.supplyRatio).toBe(0.43);
-    expect(second?.supplyRatio).toBe(0.43);
+    expect(start?.supplyRatio).toBe(0.45);
+    expect(second?.supplyRatio).toBe(0.45);
     expect(start?.netImportMw).toBeLessThan(0);
     expect(second?.netImportMw).toBeGreaterThan(0);
   });

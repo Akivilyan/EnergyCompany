@@ -204,7 +204,7 @@ export class RunController {
       effectiveSupplyMw: city.effectiveSupplyMw,
       netImportMw: city.netImportMw,
       supplyRatio: city.supplyRatio,
-      demandMw: city.demandMw,
+      demandMw: city.effectiveDemandMw ?? city.demandMw,
       cityFullyEcoSupply: city.cityFullyEcoSupply,
       recurringFundsDeltaEstimate: recurring.net,
       facilityCountInCity: facilities.length,

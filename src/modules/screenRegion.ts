@@ -6,16 +6,77 @@ import {
   type SimResult
 } from "../sim/index.js";
 import type { RunController } from "./runController.js";
-import {
-  getOperatingPressureTags,
-  getOperatingPlanHints,
-  getRecommendedBuilds,
-  type OperatingPlanHint,
-  type OperatingPressureTag,
-  type RecommendedBuildKind,
-  type ResourceKind,
-  type WorldMapConnectionStatus
-} from "./screenWorldMap.js";
+
+export type ResourceKind = "wind" | "solar" | "fossil";
+export type RecommendedBuildKind = "wind" | "solar" | "thermal";
+export type OperatingPlanHint =
+  | "close_supply_gap"
+  | "local_renewables"
+  | "thermal_bridge"
+  | "slot_efficiency";
+export type OperatingPressureTag =
+  | "high_demand"
+  | "supply_gap"
+  | "low_slot_density"
+  | "fossil_transition";
+function getRecommendedBuilds(
+  region: { fossil_energy?: boolean },
+  regionCities: Array<{
+    wind_resource?: string;
+    solar_resource?: string;
+    fossil_energy?: boolean;
+  }>
+): RecommendedBuildKind[] {
+  const recommended: RecommendedBuildKind[] = [];
+  if (regionCities.some((city) => city.wind_resource === "rich")) recommended.push("wind");
+  if (regionCities.some((city) => city.solar_resource === "rich")) recommended.push("solar");
+  if (region.fossil_energy || regionCities.some((city) => city.fossil_energy)) {
+    recommended.push("thermal");
+  }
+  return recommended;
+}
+
+function getOperatingPressureTags(input: {
+  totalDemandMw: number;
+  supplyGapMw: number;
+  totalBuildSlots: number;
+  fossilEnergy: boolean;
+}): OperatingPressureTag[] {
+  const tags: OperatingPressureTag[] = [];
+  if (input.totalDemandMw >= 1800) tags.push("high_demand");
+  if (input.supplyGapMw > 0) tags.push("supply_gap");
+  if (input.totalDemandMw > 0 && input.totalBuildSlots * 180 < input.totalDemandMw) {
+    tags.push("low_slot_density");
+  }
+  if (input.fossilEnergy) tags.push("fossil_transition");
+  return tags;
+}
+
+function getOperatingPlanHints(input: {
+  recommendedBuilds: RecommendedBuildKind[];
+  operatingPressureTags: OperatingPressureTag[];
+  supplyGapMw: number;
+  totalBuildSlots: number;
+  totalDemandMw: number;
+}): OperatingPlanHint[] {
+  const hints: OperatingPlanHint[] = [];
+  const hasBuild = (kind: RecommendedBuildKind) => input.recommendedBuilds.includes(kind);
+  const hasPressure = (tag: OperatingPressureTag) => input.operatingPressureTags.includes(tag);
+
+  if (input.supplyGapMw > 0 || hasPressure("supply_gap")) {
+    hints.push("close_supply_gap");
+  }
+  if (hasBuild("wind") || hasBuild("solar")) {
+    hints.push("local_renewables");
+  }
+  if (hasBuild("thermal")) {
+    hints.push("thermal_bridge");
+  }
+  if (hasPressure("low_slot_density") || input.totalBuildSlots * 180 < input.totalDemandMw) {
+    hints.push("slot_efficiency");
+  }
+  return hints;
+}
 
 export interface RegionCityItem {
   cityId: string;
@@ -70,8 +131,6 @@ export interface ScreenRegionSnapshot {
   totalEffectiveSupplyMw: number;
   supplyGapMw: number;
   totalBuildSlots: number;
-  riverCityCount: number;
-  nuclearEligibleCityCount: number;
   totalBaseSocialValue: number;
   richResources: ResourceKind[];
   recommendedBuilds: RecommendedBuildKind[];
@@ -135,7 +194,7 @@ export class ScreenRegion {
           unlockCompanyLevel: city.unlock_company_level,
           unlocked: this.controller.state.companyLevel >= city.unlock_company_level,
           operable: !!runtime,
-          demandMw: runtime?.demandMw ?? city.base_demand_mw,
+          demandMw: runtime?.effectiveDemandMw ?? runtime?.demandMw ?? city.base_demand_mw,
           localSupplyMw: runtime?.localSupplyMw ?? 0,
           effectiveSupplyMw: runtime?.effectiveSupplyMw ?? 0,
           netImportMw: runtime?.netImportMw ?? 0,
@@ -149,7 +208,6 @@ export class ScreenRegion {
     const richResources: ResourceKind[] = [];
     if (regionCities.some((city) => city.wind_resource === "rich")) richResources.push("wind");
     if (regionCities.some((city) => city.solar_resource === "rich")) richResources.push("solar");
-    if (regionCities.some((city) => city.hydro_resource === "rich")) richResources.push("hydro");
     if (regionConfig?.fossil_energy || regionCities.some((city) => city.fossil_energy)) {
       richResources.push("fossil");
     }
@@ -172,20 +230,14 @@ export class ScreenRegion {
 
     const linkCandidates = this.buildLinkCandidates(cityNameMap);
 
-    const connectionStatus = this.getRegionConnectionStatus(cities.map((city) => city.cityId));
     const regionalTechLit = this.controller.state.litTechIds.includes("grid_regional");
     const canOpen = this.controller.state.companyLevel >= 3 && regionalTechLit;
     const recommendedBuilds = getRecommendedBuilds(regionConfig ?? {}, regionCities);
     const operatingPressureTags = getOperatingPressureTags({
-      regionId: this.regionId,
-      designRole: regionConfig?.design_role,
       totalDemandMw,
       supplyGapMw: Math.max(0, totalDemandMw - totalEffectiveSupplyMw),
       totalBuildSlots: regionCities.reduce((sum, city) => sum + city.build_slot_count, 0),
-      riverCityCount: regionCities.filter((city) => city.has_river).length,
-      fossilEnergy: !!regionConfig?.fossil_energy || regionCities.some((city) => !!city.fossil_energy),
-      nuclearEligibleCityCount: regionCities.filter((city) => city.is_nuclear_eligible).length,
-      connectionStatus
+      fossilEnergy: !!regionConfig?.fossil_energy || regionCities.some((city) => !!city.fossil_energy)
     });
 
     return {
@@ -208,8 +260,6 @@ export class ScreenRegion {
       totalEffectiveSupplyMw,
       supplyGapMw: Math.max(0, totalDemandMw - totalEffectiveSupplyMw),
       totalBuildSlots: regionCities.reduce((sum, city) => sum + city.build_slot_count, 0),
-      riverCityCount: regionCities.filter((city) => city.has_river).length,
-      nuclearEligibleCityCount: regionCities.filter((city) => city.is_nuclear_eligible).length,
       totalBaseSocialValue: regionCities.reduce((sum, city) => sum + city.city_base_social_value, 0),
       richResources,
       recommendedBuilds,
@@ -217,10 +267,7 @@ export class ScreenRegion {
       operatingPlanHints: getOperatingPlanHints({
         recommendedBuilds,
         operatingPressureTags,
-        connectionStatus,
         supplyGapMw: Math.max(0, totalDemandMw - totalEffectiveSupplyMw),
-        regionType: regionConfig?.region_type,
-        designRole: regionConfig?.design_role,
         totalBuildSlots: regionCities.reduce((sum, city) => sum + city.build_slot_count, 0),
         totalDemandMw
       }),
@@ -234,51 +281,21 @@ export class ScreenRegion {
     };
   }
 
-  private getRegionConnectionStatus(cityIds: string[]): WorldMapConnectionStatus {
-    if (this.regionId === "MAP-01") return "capital";
-    const cityIdSet = new Set(cityIds);
-    for (const link of Object.values(this.controller.state.gridLinks)) {
-      if (link.linkType !== "trunk") continue;
-      const fromInRegion = cityIdSet.has(link.fromCityId);
-      const toInRegion = cityIdSet.has(link.toCityId);
-      if (!fromInRegion && !toInRegion) continue;
-      if (link.status === "finished") return "connected";
-      if (link.status === "building") return "building";
-    }
-    return "available";
-  }
-
   private buildLinkCandidates(cityNameMap: Map<string, string>): RegionLinkCandidate[] {
     const candidates: RegionLinkCandidate[] = [];
     const level = this.controller.state.companyLevel;
     const unlockedCities = this.controller.config.bundle.cities.filter(
       (city) => level >= city.unlock_company_level
     );
-    const cityIdsInRegion = new Set(
-      this.controller.config.bundle.cities
-        .filter((city) => city.region_id === this.regionId)
-        .map((city) => city.city_id)
-    );
     const linkExists = (fromCityId: string, toCityId: string): boolean => {
       const key = [fromCityId, toCityId].sort().join("::");
       return !!this.controller.state.gridLinks[key];
     };
-    const regionOperable =
-      this.regionId === "MAP-01" ||
-      Object.values(this.controller.state.gridLinks).some((link) => {
-        if (link.status !== "finished" || link.linkType !== "trunk") return false;
-        const fromInRegion = cityIdsInRegion.has(link.fromCityId);
-        const toInRegion = cityIdsInRegion.has(link.toCityId);
-        return (
-          (fromInRegion && !!this.controller.state.cities[link.toCityId]) ||
-          (toInRegion && !!this.controller.state.cities[link.fromCityId])
-        );
-      });
 
     const region = this.controller.config.bundle.regions.find((item) => item.region_id === this.regionId);
     const regionCities = unlockedCities.filter((city) => city.region_id === this.regionId);
     const regionalTechLit = this.controller.state.litTechIds.includes("grid_regional");
-    if (regionOperable && regionCities.length >= 2 && region) {
+    if (regionCities.length >= 2 && region) {
       const hubCity =
         regionCities.find((city) => city.city_type === "central") ?? regionCities[0];
       for (const city of regionCities) {
@@ -296,67 +313,6 @@ export class ScreenRegion {
           regionName: region.display_name ?? region.region_id,
           fromCityName: cityNameMap.get(hubCity.city_id) ?? hubCity.city_id,
           toCityName: cityNameMap.get(city.city_id) ?? city.city_id
-        });
-      }
-    }
-
-    const currentHub =
-      this.controller.config.bundle.cities.find(
-        (city) => city.region_id === this.regionId && city.city_type === "central" && level >= city.unlock_company_level
-      ) ?? null;
-    if (currentHub) {
-      const otherUnlockedHubs = this.controller.config.bundle.regions
-        .filter((item) => item.region_id !== this.regionId && level >= item.unlock_company_level)
-        .map((item) => {
-          const hubCity = this.controller.config.bundle.cities.find(
-            (city) => city.region_id === item.region_id && city.city_type === "central"
-          );
-          return hubCity
-            ? {
-                regionId: item.region_id,
-                regionName: item.display_name ?? item.region_id,
-                cityId: hubCity.city_id,
-                cityName: cityNameMap.get(hubCity.city_id) ?? hubCity.city_id
-              }
-            : null;
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null)
-        .sort((a, b) => a.regionId.localeCompare(b.regionId));
-
-      for (const hub of otherUnlockedHubs) {
-        candidates.push({
-          candidateId: `${currentHub.city_id}->${hub.cityId}:trunk`,
-          fromCityId: currentHub.city_id,
-          toCityId: hub.cityId,
-          linkType: "trunk",
-          cost: getGridLinkBuildCost(this.controller.state, this.controller.config, 8, "trunk"),
-          lossMw: getGridLinkLossMw(this.controller.state, this.controller.config, "trunk"),
-          unlocked: true,
-          available: !linkExists(currentHub.city_id, hub.cityId),
-          regionId: null,
-          regionName: `${region?.display_name ?? this.regionId} x ${hub.regionName}`,
-          fromCityName: cityNameMap.get(currentHub.city_id) ?? currentHub.city_id,
-          toCityName: hub.cityName
-        });
-      }
-
-      const finishedSuperHydroNodes = Object.values(this.controller.state.superHydros ?? {})
-        .filter((slot) => slot.status === "finished")
-        .sort((a, b) => a.nodeId.localeCompare(b.nodeId));
-      for (const slot of finishedSuperHydroNodes) {
-        candidates.push({
-          candidateId: `${currentHub.city_id}->${slot.nodeId}:trunk`,
-          fromCityId: currentHub.city_id,
-          toCityId: slot.nodeId,
-          linkType: "trunk",
-          cost: getGridLinkBuildCost(this.controller.state, this.controller.config, 8, "trunk"),
-          lossMw: getGridLinkLossMw(this.controller.state, this.controller.config, "trunk"),
-          unlocked: true,
-          available: !linkExists(currentHub.city_id, slot.nodeId),
-          regionId: null,
-          regionName: `${region?.display_name ?? this.regionId} x ${slot.displayName}`,
-          fromCityName: cityNameMap.get(currentHub.city_id) ?? currentHub.city_id,
-          toCityName: slot.displayName
         });
       }
     }

@@ -4,6 +4,10 @@ export interface RunConfig {
   doctrine_lit_budget: number;
   bankrupt_consecutive_months: number;
   tutorial_level2_sv_threshold?: number;
+  /** 每 MW 有效供能每月带来的资金收入。缺省 1。 */
+  income_price_per_mw?: number;
+  /** 城市需求每月自然增长率，单位万分之一（120 = +1.2%）。缺省 0。 */
+  city_demand_growth_bp?: number;
 }
 
 export interface DoctrineMetaTechConfig {
@@ -25,6 +29,9 @@ export interface DisasterConfig {
   debuff_duration_months: number;
   income_mult_num: number;
   income_mult_den: number;
+  /** 灾害期间需求冲击，例如 125/100 = 用电高峰 +25%。 */
+  demand_mult_num?: number;
+  demand_mult_den?: number;
   build_duration_mult_num: number;
   build_duration_mult_den: number;
   research_duration_mult_num: number;
@@ -210,5 +217,13 @@ export class ConfigRepo {
   getStartingCash(difficultyId: "simple" | "normal"): number {
     const mod = this.bundle.difficulties.find((d) => d.difficulty_id === difficultyId);
     return this.bundle.runConfig.starting_cash_base + (mod?.starting_cash_add ?? 0);
+  }
+
+  getIncomePricePerMw(): number {
+    return this.bundle.runConfig.income_price_per_mw ?? 1;
+  }
+
+  getCityDemandGrowthBp(): number {
+    return this.bundle.runConfig.city_demand_growth_bp ?? 0;
   }
 }

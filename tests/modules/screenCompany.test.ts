@@ -74,24 +74,6 @@ describe("ScreenCompany", () => {
     expect(out.after.activeLoan).toBeNull();
   });
 
-  it("unlocks one higher loan tier after eng_cashflow is lit", () => {
-    const controller = createTestController(repoRoot);
-    controller.state.companyLevel = 4;
-    controller.state.litTechIds.push("eng_cashflow");
-    const screen = createScreenCompany(controller);
-
-    const snapshot = screen.getSnapshot();
-    expect(snapshot.effectiveLoanLevel).toBe(5);
-    expect(snapshot.loanTierLevelBonus).toBe(1);
-
-    const loan5 = snapshot.loanTierOptions.find((item) => item.loanId === "loan_5");
-    expect(loan5?.unlocked).toBe(true);
-
-    const out = screen.applyLoan("loan_5");
-    expect(out.result.ok).toBe(true);
-    expect(out.after.activeLoan?.loanId).toBe("loan_5");
-  });
-
   it("returns recent monthly cashflows from settlement reports", () => {
     const controller = createTestController(repoRoot);
     const screen = createScreenCompany(controller);
@@ -182,29 +164,35 @@ describe("ScreenCompany", () => {
 
     const levelOne = screen.getSnapshot().growth;
     expect(levelOne.unlockMatrix.map((row) => row.level)).toEqual([1, 2, 3, 4, 5]);
-    expect(levelOne.unlockMatrix.map((row) => row.threshold)).toEqual([0, 1, 28, 84, 176]);
+    expect(levelOne.unlockMatrix.map((row) => row.threshold)).toEqual([0, 8, 24, 999, 999]);
     expect(levelOne.entries.technology).toEqual({ unlocked: false, requiredLevel: 2 });
-    expect(levelOne.entries.worldMap).toEqual({ unlocked: false, requiredLevel: 2 });
+    expect(levelOne.entries.region).toEqual({ unlocked: false, requiredLevel: 3 });
 
     const levelTwoRow = levelOne.unlockMatrix.find((row) => row.level === 2);
     expect(levelTwoRow?.newlyUnlocked.map((item) => item.id)).toEqual(
       expect.arrayContaining([
         "screen_tech_tree",
-        "screen_world_map",
         "CITY-MAP01-02",
         "CITY-MAP01-03",
         "wind_2",
+        "solar_2",
+        "thermal_2",
         "loan_2"
       ])
+    );
+
+    const levelThreeRow = levelOne.unlockMatrix.find((row) => row.level === 3);
+    expect(levelThreeRow?.newlyUnlocked.map((item) => item.id)).toEqual(
+      expect.arrayContaining(["screen_region", "grid_regional", "loan_3"])
     );
 
     controller.state.companyLevel = 2;
     controller.state.socialValueCurrent = 2;
     const levelTwo = screen.getSnapshot().growth;
     expect(levelTwo.levelRoman).toBe("II");
-    expect(levelTwo.nextThreshold).toBe(28);
+    expect(levelTwo.nextThreshold).toBe(24);
     expect(levelTwo.entries.technology.unlocked).toBe(true);
-    expect(levelTwo.entries.worldMap.unlocked).toBe(true);
+    expect(levelTwo.entries.region.unlocked).toBe(false);
     expect(levelTwo.expCanDecrease).toBe(true);
     expect(levelTwo.levelCanDecrease).toBe(false);
   });
