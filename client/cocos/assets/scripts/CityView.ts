@@ -1,8 +1,8 @@
-import { Color, Graphics, Node, Sprite, UITransform } from "cc";
+import { Color, Graphics, Node, Sprite, SpriteFrame, UITransform } from "cc";
 import type { FacilityId, SpriteCatalog } from "./PlayableAssets";
 import { BLUE_TEXT, CYAN, MUTED_TEXT, signed, UiFactory, WHITE } from "./UiFactory";
 
-type SheetMode = "closed" | "choose";
+type SheetMode = "closed" | "choose" | "detail";
 
 interface SlotLayout {
   id: string;
@@ -12,18 +12,31 @@ interface SlotLayout {
 }
 
 /**
- * 建设位固定在草坪台地上：前排更近、更大，后排更远、更小，
- * 模拟概念图里的高机位弱透视，避免设施像贴在 UI 上。
+ * 建设位落在底图下半部的三级台地上：第一排三个在上层台地，第二排两个在左侧中台地，
+ * 最后两个落在右侧下台地。位置是按底图实际草地范围量的，换底图就要重新量一遍。
+ * 顺序按"先上层、后下层"排，这样 3 / 4 / 7 座城市取前 N 个位时形状都还是完整的。
  */
 const SLOT_LAYOUT: SlotLayout[] = [
-  { id: "slot-1", x: -84, y: 34, scale: 0.86 },
-  { id: "slot-2", x: 84, y: 34, scale: 0.86 },
-  { id: "slot-3", x: -118, y: -62, scale: 0.98 },
-  { id: "slot-4", x: 0, y: -56, scale: 0.98 },
-  { id: "slot-5", x: 118, y: -62, scale: 0.98 },
-  { id: "slot-6", x: -70, y: -152, scale: 1.08 },
-  { id: "slot-7", x: 70, y: -152, scale: 1.08 }
+  { id: "slot-1", x: -104, y: -116, scale: 1 },
+  { id: "slot-2", x: -20, y: -148, scale: 1 },
+  { id: "slot-3", x: 64, y: -120, scale: 1 },
+  { id: "slot-4", x: -136, y: -204, scale: 1 },
+  { id: "slot-5", x: -54, y: -224, scale: 1 },
+  { id: "slot-6", x: 8, y: -292, scale: 1.02 },
+  { id: "slot-7", x: 86, y: -256, scale: 1.02 }
 ];
+
+/** 建设位的触控与绘制尺寸；比建筑小一圈，建好之后由建筑占据视觉重心。 */
+const SLOT_SIZE = 96;
+
+/** 顶部 HUD 的基准尺寸：一行四段胶囊，下面才是城市胶囊与工程队芯片。 */
+const HUD_ROW_TOP = 8;
+const HUD_CHIP_HEIGHT = 34;
+const HUD_CHIP_WIDTH = 84;
+const HUD_CHIP_GAP = 5;
+const HUD_ROW_HEIGHT = HUD_ROW_TOP + HUD_CHIP_HEIGHT;
+/** 城市胶囊那一行的中心线，工程队芯片与灾害芯片都以它为准往下排。 */
+const HUD_SUBROW_Y = HUD_ROW_HEIGHT + 8 + 13;
 
 export interface CityViewOptions {
   node: Node;
@@ -68,6 +81,7 @@ export class CityView extends UiFactory {
   private sheetMode: SheetMode = "closed";
   private receiptVisible = false;
   private selectedSlotId = "slot-5";
+  private detailSlotId: string | null = null;
   private selectedFacilityId: FacilityId = "wind";
 
   constructor(options: CityViewOptions) {
@@ -106,12 +120,13 @@ export class CityView extends UiFactory {
 
   render(snapshot: any, width: number, height: number): void {
     this.drawSceneBackdrop(snapshot, width, height);
-    this.drawHud(snapshot, width, height);
     this.drawCityField(snapshot);
-    this.drawDisasterStrip(snapshot, width);
-    if (this.sheetMode !== "closed") this.drawBuildSheet(snapshot, width, height);
+    this.drawHud(snapshot, width, height);
+    this.drawDisasterStrip(snapshot, width, height);
+    if (this.sheetMode === "choose") this.drawBuildSheet(snapshot, width, height);
+    else if (this.sheetMode === "detail") this.drawFacilityDetail(snapshot, width, height);
     else {
-      this.drawCityEntries(snapshot, height);
+      this.drawCityEntries(snapshot, width, height);
       this.drawNextMonthButton(width, height);
     }
   }
@@ -145,37 +160,48 @@ export class CityView extends UiFactory {
     return this.sprites.sceneStart;
   }
 
-  private drawCitySelector(snapshot: any, width: number, _height: number): void {
+  private drawCitySelector(snapshot: any, width: number, height: number): void {
     const region = this.regionScreen.getSnapshot();
     const cities = region.cities.filter((city: any) => city.operable);
     const currentIndex = Math.max(0, cities.findIndex((city: any) => city.cityId === snapshot.cityId));
     const current = cities[currentIndex];
-    const selectorWidth = Math.min(width - 120, 240);
-    const y = 246;
-    const selector = this.layer("CitySelector", this.node, selectorWidth, 44, 0, y);
-    this.glassPanel(selector, selectorWidth, 40, 20, 238);
-    const badge = this.sprites.levelBadges[Math.min(4, Math.max(0, (snapshot.companyLevel ?? 1) - 1))];
-    if (badge) this.addSprite(selector, badge, -selectorWidth / 2 + 22, 0, 26, 26);
+    const y = height / 2 - HUD_SUBROW_Y;
+
+    // 公司等级做成独立小圆，别挤在城市名胶囊里，切换城市时箭头才有位置。
+    const badgeRadius = 13;
+    const badgeX = -width / 2 + 10 + badgeRadius;
+    const badgeNode = this.layer("CityLevelBadge", this.node, badgeRadius * 2, badgeRadius * 2, badgeX, y);
+    const badgeGraphics = badgeNode.addComponent(Graphics);
+    badgeGraphics.fillColor = new Color(255, 255, 255, 242);
+    badgeGraphics.circle(0, 0, badgeRadius);
+    badgeGraphics.fill();
+    badgeGraphics.strokeColor = new Color(255, 255, 255, 255);
+    badgeGraphics.lineWidth = 1.6;
+    badgeGraphics.circle(0, 0, badgeRadius - 0.8);
+    badgeGraphics.stroke();
+    const badgeFrame = this.sprites.levelBadges[Math.min(4, Math.max(0, (snapshot.companyLevel ?? 1) - 1))];
+    if (badgeFrame) this.addSprite(badgeNode, badgeFrame, 0, 0, 18, 18);
+
+    const selectorWidth = 132;
+    const x = badgeX + badgeRadius + 6 + selectorWidth / 2;
+    const selector = this.layer("CitySelector", this.node, selectorWidth, 26, x, y);
+    this.glassPanel(selector, selectorWidth, 26, 13, 200);
+    const multi = cities.length > 1;
     const name = this.cityDisplayName(snapshot.cityId, current?.displayName);
-    this.addLabel(
-      selector,
-      name,
-      10,
-      0,
-      selectorWidth - (cities.length > 1 ? 96 : 42),
-      28,
-      17,
-      BLUE_TEXT,
-      true
-    );
-    if (cities.length <= 1) return;
-    const arrowX = selectorWidth / 2 + 22;
-    this.makeTextButton(this.node, "‹", -arrowX, y, 40, 40, new Color(255, 255, 255, 226), BLUE_TEXT, () => {
+    this.addLabel(selector, name, 0, 0, multi ? selectorWidth - 52 : selectorWidth - 14, 22, 13, BLUE_TEXT, true);
+    if (!multi) return;
+    this.arrowButton(selector, "‹", -selectorWidth / 2 + 13, 0, () => {
       this.switchRelativeCity(cities, currentIndex, -1);
-    }, 24);
-    this.makeTextButton(this.node, "›", arrowX, y, 40, 40, new Color(255, 255, 255, 226), BLUE_TEXT, () => {
+    });
+    this.arrowButton(selector, "›", selectorWidth / 2 - 13, 0, () => {
       this.switchRelativeCity(cities, currentIndex, 1);
-    }, 24);
+    });
+  }
+
+  private arrowButton(parent: Node, glyph: string, x: number, y: number, onTap: () => void): void {
+    const node = this.layer("Arrow", parent, 26, 24, x, y);
+    this.addLabel(node, glyph, 0, 0, 26, 24, 17, BLUE_TEXT, true);
+    this.makeHitTarget(node, onTap);
   }
 
   private switchRelativeCity(cities: any[], currentIndex: number, offset: number): void {
@@ -199,43 +225,71 @@ export class CityView extends UiFactory {
   // ---------- HUD ----------
 
   private drawHud(snapshot: any, width: number, height: number): void {
-    const hudWidth = width - 24;
-    const hudHeight = 116;
-    const hudY = height / 2 - 76;
-    const hud = this.layer("CityTopHud", this.node, hudWidth, hudHeight, 0, hudY);
-    this.glassPanel(hud, hudWidth, hudHeight, 22, 246);
+    const chipW = HUD_CHIP_WIDTH;
+    const chipH = HUD_CHIP_HEIGHT;
+    const y = height / 2 - HUD_ROW_TOP - chipH / 2;
+    const total = 4 * chipW + 3 * HUD_CHIP_GAP;
+    // 略微超出屏幕宽度时自动压缩，避免 360 宽机型上贴边。
+    const scale = Math.min(1, (width - 16) / total);
+    const xs = [0, 1, 2, 3].map((index) => (-total / 2 + chipW / 2 + index * (chipW + HUD_CHIP_GAP)) * scale);
+    const iconX = -chipW / 2 + 14;
+    const textX = 8;
 
-    this.addStat(hud, this.sprites.funds, `${snapshot.funds}`, -hudWidth / 2 + 62, 28, 104, 22, snapshot.funds < 0);
-    this.addStat(hud, this.sprites.turnIncome, `${signed(snapshot.recurringFundsDeltaEstimate)} / 月`, 4, 28, 110, 17);
-    this.addStat(hud, this.sprites.calendar, `${snapshot.month}月`, hudWidth / 2 - 56, 28, 92, 20);
+    const negative = snapshot.funds < 0;
+    const fundsChip = this.hudChip(xs[0], y, chipW, chipH, negative, scale);
+    this.addSprite(fundsChip, this.sprites.funds, iconX, 0, 20, 20);
+    this.addLabel(fundsChip, `${snapshot.funds}`, textX, 0, chipW - 26, 22, 15, negative ? new Color(206, 62, 48, 255) : BLUE_TEXT, true);
 
-    this.paintRect(hud, 0, 6, hudWidth - 40, 1, new Color(52, 129, 168, 46));
+    const incomeChip = this.hudChip(xs[1], y, chipW, chipH, false, scale);
+    this.addSprite(incomeChip, this.sprites.turnIncome, iconX, 0, 20, 20);
+    this.addLabel(incomeChip, `${signed(snapshot.recurringFundsDeltaEstimate)}/月`, textX, 0, chipW - 26, 22, 12, BLUE_TEXT, true);
 
-    const barY = -30;
-    this.addSprite(hud, this.sprites.energy, -hudWidth / 2 + 26, barY, 26, 26);
-    this.addLabel(hud, "供能", -hudWidth / 2 + 62, barY, 40, 24, 15, MUTED_TEXT, true);
-    const barX = -hudWidth / 2 + 96;
-    const barWidth = hudWidth - 96 - 104;
-    this.paintRounded(hud, barX + barWidth / 2, barY, barWidth, 22, 11, new Color(206, 226, 233, 255));
-    const fillWidth = Math.max(0, Math.min(barWidth, barWidth * snapshot.supplyRatio));
-    if (fillWidth > 2) {
+    const monthChip = this.hudChip(xs[2], y, chipW, chipH, false, scale);
+    this.addSprite(monthChip, this.sprites.calendar, iconX, 0, 20, 20);
+    this.addLabel(monthChip, `${snapshot.month}月`, textX, 0, chipW - 26, 22, 14, BLUE_TEXT, true);
+
+    // 供能芯片：底色按满足率从左往右填充，省掉一条单独的进度条
+    const supplyChip = this.hudChip(xs[3], y, chipW, chipH, false, scale);
+    const innerW = chipW - 6;
+    const fillW = Math.max(0, Math.min(innerW, innerW * snapshot.supplyRatio));
+    if (fillW > 2) {
       this.paintRounded(
-        hud,
-        barX + fillWidth / 2,
-        barY,
-        fillWidth,
-        22,
-        11,
-        snapshot.supplyRatio > 0.85 ? new Color(52, 202, 146, 255) : new Color(38, 190, 214, 255)
+        supplyChip,
+        -innerW / 2 + fillW / 2,
+        0,
+        fillW,
+        chipH - 6,
+        (chipH - 6) / 2,
+        snapshot.supplyRatio > 0.85 ? new Color(96, 214, 168, 200) : new Color(96, 206, 226, 176)
       );
     }
-    this.addLabel(hud, `${snapshot.effectiveSupplyMw} / ${snapshot.demandMw}`, barX + barWidth / 2, barY, barWidth, 22, 14, BLUE_TEXT, true);
-    this.addSprite(hud, snapshot.cityFullyEcoSupply ? this.sprites.clean : this.sprites.needsImprovement, hudWidth / 2 - 30, barY, 30, 30);
+    this.addSprite(supplyChip, this.sprites.energy, iconX, 0, 20, 20);
+    this.addLabel(
+      supplyChip,
+      `${snapshot.effectiveSupplyMw}/${snapshot.demandMw}`,
+      textX,
+      0,
+      chipW - 26,
+      22,
+      12,
+      BLUE_TEXT,
+      true
+    );
+  }
+
+  private hudChip(x: number, y: number, width: number, height: number, alert = false, scale = 1): Node {
+    const node = this.layer("HudChip", this.node, width, height, x, y);
+    if (scale !== 1) node.setScale(scale, scale, 1);
+    this.glassPanel(node, width, height, height / 2, 210);
+    if (alert) {
+      this.paintRounded(node, 0, 0, width - 2, height - 2, (height - 2) / 2, new Color(236, 96, 78, 46), new Color(232, 104, 88, 200), 1.4);
+    }
+    return node;
   }
 
   // ---------- 灾害 ----------
 
-  private drawDisasterStrip(snapshot: any, width: number): void {
+  private drawDisasterStrip(snapshot: any, width: number, height: number): void {
     if (this.sheetMode !== "closed") return;
     const events = this.eventsScreen?.getSnapshot?.();
     if (!events) return;
@@ -244,26 +298,21 @@ export class CityView extends UiFactory {
     if (!active && !upcoming) return;
 
     const isActive = Boolean(active);
-    const y = 202;
-    const stripWidth = width - 44;
-    const fill = isActive ? new Color(255, 226, 214, 246) : new Color(255, 244, 214, 246);
+    const chipWidth = 108;
+    const y = height / 2 - HUD_SUBROW_Y;
+    const x = width / 2 - 10 - chipWidth / 2;
+    const fill = isActive ? new Color(255, 214, 198, 246) : new Color(255, 238, 196, 246);
     const border = isActive ? new Color(238, 122, 92, 255) : new Color(242, 190, 92, 255);
     const textColor = isActive ? new Color(158, 52, 32, 255) : new Color(140, 96, 16, 255);
-    const strip = this.layer("DisasterStrip", this.node, stripWidth, 34, 0, y);
-    this.paintRounded(strip, 0, 0, stripWidth, 34, 17, fill, border, 1.5);
-    this.addSprite(strip, this.sprites.warning, -stripWidth / 2 + 18, 0, 18, 18);
-
-    const copy = this.disasterLabel(active ?? upcoming, isActive);
-    this.addLabel(strip, copy, 6, 0, stripWidth - 40, 26, 12, textColor, true);
+    const chip = this.layer("DisasterChip", this.node, chipWidth, 26, x, y);
+    this.paintRounded(chip, 0, 0, chipWidth, 26, 13, fill, border, 1.5);
+    this.addSprite(chip, this.sprites.warning, -chipWidth / 2 + 15, 0, 16, 16);
+    this.addLabel(chip, this.disasterChipLabel(active ?? upcoming, isActive), 7, 0, chipWidth - 32, 20, 11, textColor, true);
   }
 
-  private disasterLabel(entry: any, isActive: boolean): string {
-    if (isActive) {
-      const incomePct = Math.round((entry.incomeMultNum / entry.incomeMultDen) * 100);
-      const demandPct = Math.round((entry.demandMultNum / entry.demandMultDen) * 100);
-      return `${this.disasterTitle(entry.eventId)} 剩${entry.monthsRemaining}月 · 收入${incomePct - 100}% · 需求+${demandPct - 100}%`;
-    }
-    return `${this.disasterTitle(entry.eventId)} ${entry.monthsUntilTrigger}个月后来袭 · 将损失${entry.adjustedCashPenalty}资金`;
+  private disasterChipLabel(entry: any, isActive: boolean): string {
+    if (isActive) return `${this.disasterTitle(entry.eventId)} 剩${entry.monthsRemaining}月`;
+    return `${this.disasterTitle(entry.eventId)} ${entry.monthsUntilTrigger}月后`;
   }
 
   private disasterTitle(eventId: string): string {
@@ -287,86 +336,141 @@ export class CityView extends UiFactory {
     const currentCity = this.regionScreen.getSnapshot().cities.find((city: any) => city.cityId === snapshot.cityId);
     const slotCount = Math.min(currentCity?.buildSlotCount ?? SLOT_LAYOUT.length, SLOT_LAYOUT.length);
 
-    SLOT_LAYOUT.slice(0, slotCount).forEach((slot) => {
+    // 按 y 降序绘制：越靠下（y 越小）离镜头越近，后画才能正确压住上面一排。
+    const ordered = SLOT_LAYOUT.slice(0, slotCount).sort((a, b) => b.y - a.y);
+    ordered.forEach((slot) => {
       const content = occupied.get(slot.id);
-      const selected = this.sheetMode !== "closed" && this.selectedSlotId === slot.id;
-      const holder = this.layer(`BuildSlot-${slot.id}`, this.node, 130, 130, slot.x, slot.y);
+      const highlightId = this.sheetMode === "detail" ? this.detailSlotId : this.selectedSlotId;
+      const selected = this.sheetMode !== "closed" && highlightId === slot.id;
+      const holder = this.layer(`BuildSlot-${slot.id}`, this.node, SLOT_SIZE, SLOT_SIZE, slot.x, slot.y);
       holder.setScale(slot.scale, slot.scale, 1);
 
       if (!content) {
         this.drawEmptyPlot(holder, selected, () => this.openBuildSheet(slot.id));
         return;
       }
-      this.drawOccupiedSlot(holder, content, selected, () => this.openBuildSheet(slot.id));
+      this.drawOccupiedSlot(holder, content, selected, () => this.openFacilityDetail(slot.id));
     });
   }
 
+  private openFacilityDetail(slotId: string): void {
+    if (this.isSettling()) return;
+    this.detailSlotId = slotId;
+    this.sheetMode = "detail";
+    this.refresh();
+  }
+
   private drawEmptyPlot(holder: Node, selected: boolean, onTap: () => void): void {
-    const halo = this.layer("PlotHalo", holder, 96, 96, 0, -24);
-    const h = halo.addComponent(Graphics);
-    h.fillColor = selected ? new Color(255, 255, 255, 132) : new Color(255, 255, 255, 52);
-    h.ellipse(0, 0, 64, 26);
-    h.fill();
+    // 地块画成等轴测平行四边形，才像"贴在地上的空地"，圆形或圆角矩形都会显得浮起来。
+    const halfW = 30;
+    const halfH = 18;
+    const skew = 8;
+    const centerY = -8;
+    const quad: Array<[number, number]> = [
+      [-halfW + skew, centerY + halfH],
+      [halfW + skew, centerY + halfH],
+      [halfW - skew, centerY - halfH],
+      [-halfW - skew, centerY - halfH]
+    ];
 
-    const dashed = this.layer("PlotDash", holder, 96, 96, 0, -24);
-    const d = dashed.addComponent(Graphics);
-    d.lineWidth = 2;
-    d.strokeColor = selected ? new Color(30, 208, 240, 255) : new Color(255, 255, 255, 168);
-    const segments = 10;
-    for (let i = 0; i < segments; i += 1) {
-      const start = (i / segments) * Math.PI * 2;
-      const end = start + (Math.PI * 2) / segments / 2.2;
-      d.arc(0, 0, 32, start, end, false);
-    }
-    d.stroke();
+    const plate = this.layer("PlotPlate", holder, SLOT_SIZE, SLOT_SIZE, 0, 0);
+    const g = plate.addComponent(Graphics);
+    g.fillColor = selected ? new Color(198, 244, 252, 104) : new Color(228, 250, 234, 44);
+    g.moveTo(quad[0][0], quad[0][1]);
+    for (let i = 1; i < quad.length; i += 1) g.lineTo(quad[i][0], quad[i][1]);
+    g.close();
+    g.fill();
+    g.lineWidth = 1.8;
+    g.strokeColor = selected ? new Color(24, 196, 226, 255) : new Color(255, 255, 255, 232);
+    this.strokeDashedPath(g, quad, 5.5, 4);
+    g.stroke();
 
-    const plus = this.layer("PlotPlus", holder, 40, 40, 0, -22);
-    const p = plus.addComponent(Graphics);
-    p.fillColor = selected ? new Color(0, 158, 196, 255) : new Color(255, 255, 255, 225);
-    p.roundRect(-10, -2.2, 20, 4.4, 2.2);
-    p.roundRect(-2.2, -10, 4.4, 20, 2.2);
-    p.fill();
+    const badgeRadius = 11;
+    const badge = this.layer("PlotPlus", holder, badgeRadius * 2, badgeRadius * 2, 0, centerY);
+    const b = badge.addComponent(Graphics);
+    b.fillColor = selected ? new Color(22, 186, 220, 255) : new Color(255, 255, 255, 240);
+    b.circle(0, 0, badgeRadius);
+    b.fill();
+    b.strokeColor = new Color(255, 255, 255, 210);
+    b.lineWidth = 1.2;
+    b.circle(0, 0, badgeRadius - 0.6);
+    b.stroke();
+    b.fillColor = selected ? new Color(255, 255, 255, 255) : new Color(38, 176, 210, 255);
+    b.roundRect(-5, -1.7, 10, 3.4, 1.7);
+    b.roundRect(-1.7, -5, 3.4, 10, 1.7);
+    b.fill();
     this.makeHitTarget(holder, onTap);
+  }
+
+  /** 沿任意多边形边走虚线，用于等轴测地块轮廓。 */
+  private strokeDashedPath(g: Graphics, points: Array<[number, number]>, dash: number, gap: number): void {
+    for (let i = 0; i < points.length; i += 1) {
+      const [x1, y1] = points[i];
+      const [x2, y2] = points[(i + 1) % points.length];
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      if (length < 0.01) continue;
+      const ux = (x2 - x1) / length;
+      const uy = (y2 - y1) / length;
+      let travelled = 0;
+      while (travelled < length) {
+        const segment = Math.min(dash, length - travelled);
+        g.moveTo(x1 + ux * travelled, y1 + uy * travelled);
+        g.lineTo(x1 + ux * (travelled + segment), y1 + uy * (travelled + segment));
+        travelled += dash + gap;
+      }
+    }
   }
 
   private drawOccupiedSlot(holder: Node, content: any, selected: boolean, onTap: () => void): void {
     const facilityId = content.facilityId as FacilityId;
-    const shadow = this.layer("GroundShadow", holder, 96, 34, 0, -26);
+    const baseY = -8;
+    const size = this.buildingSize(facilityId);
+    const shadowW = size.x * 0.42;
+
+    const shadow = this.layer("GroundShadow", holder, 96, 34, 0, baseY);
     const s = shadow.addComponent(Graphics);
-    s.fillColor = new Color(26, 84, 54, 58);
-    s.ellipse(0, 0, 88, 28);
+    s.fillColor = new Color(26, 84, 54, 74);
+    s.ellipse(0, 0, shadowW, shadowW * 0.32);
     s.fill();
 
-    const size = this.buildingSize(facilityId);
-    const frame = content.kind === "facility" ? this.masterSprite(facilityId) : this.thumbnailSprite(facilityId);
-    const spriteNode = this.addSprite(holder, frame, 0, size.y / 2 - 26, size.x, size.y);
+    // 素材是 512 见方的方图，底部有 8.6% 透明留白；按方图比例算落脚点，底部才刚好压在地块上。
+    const frame = this.masterSprite(facilityId);
+    const spriteNode = this.addSprite(holder, frame, 0, size.y * 0.414 + baseY, size.x, size.y);
     const sprite = spriteNode.getComponent(Sprite)!;
-    if (content.kind === "project") sprite.color = new Color(255, 255, 255, 140);
+    if (content.kind === "project") sprite.color = new Color(255, 255, 255, 158);
 
     if (selected) {
-      const glow = this.layer("SelectGlow", holder, 100, 60, 0, -24);
+      const glow = this.layer("SelectGlow", holder, 104, 64, 0, baseY);
       const gg = glow.addComponent(Graphics);
-      gg.lineWidth = 3.5;
+      gg.fillColor = new Color(56, 226, 246, 46);
+      gg.ellipse(0, 0, 80, 28);
+      gg.fill();
+      gg.lineWidth = 3.2;
       gg.strokeColor = new Color(56, 226, 246, 255);
-      gg.ellipse(0, 0, 86, 30);
+      gg.ellipse(0, 0, 80, 28);
+      gg.stroke();
+      gg.lineWidth = 1.4;
+      gg.strokeColor = new Color(255, 255, 255, 220);
+      gg.ellipse(0, 0, 72, 23);
       gg.stroke();
     }
 
     if (content.kind === "project") {
-      const chip = this.paintRounded(holder, 0, -30, 74, 26, 13, new Color(255, 186, 61, 244));
-      this.addSprite(chip, this.sprites.build, -23, 0, 18, 18);
-      this.addLabel(chip, `${content.monthsRemaining}月`, 8, 0, 48, 20, 14, new Color(88, 53, 4, 255), true);
+      const chip = this.paintRounded(holder, 0, baseY - 26, 74, 24, 12, new Color(255, 186, 61, 244));
+      this.addSprite(chip, this.sprites.build, -23, 0, 17, 17);
+      this.addLabel(chip, `${content.monthsRemaining}月`, 8, 0, 48, 20, 13, new Color(88, 53, 4, 255), true);
     } else if (content.tier > 1) {
-      const chip = this.paintRounded(holder, 0, -30, 50, 22, 11, new Color(28, 150, 130, 240));
-      this.addLabel(chip, this.levelRoman(content.tier), 0, 0, 44, 18, 13, WHITE, true);
+      const chip = this.paintRounded(holder, 0, baseY - 26, 46, 21, 10, new Color(28, 150, 130, 240));
+      this.addLabel(chip, this.levelRoman(content.tier), 0, 0, 42, 18, 12, WHITE, true);
     }
     this.makeHitTarget(holder, onTap);
   }
 
   private buildingSize(facilityId: FacilityId): { x: number; y: number } {
-    if (facilityId === "wind") return { x: 94, y: 128 };
-    if (facilityId === "solar") return { x: 116, y: 106 };
-    return { x: 118, y: 100 };
+    // 方图等比缩放：风电细高、光伏铺开、火电最宽，靠各自素材内容比例自然区分。
+    if (facilityId === "wind") return { x: 138, y: 138 };
+    if (facilityId === "solar") return { x: 146, y: 146 };
+    return { x: 134, y: 134 };
   }
 
   private openBuildSheet(slotId: string): void {
@@ -458,6 +562,71 @@ export class CityView extends UiFactory {
     this.makePrimaryButton(sheet, label, 0, -sheetHeight / 2 + 40, width - 44, 58, candidate.enabled, () => this.confirmBuild(candidate));
   }
 
+  private drawFacilityDetail(snapshot: any, width: number, height: number): void {
+    const facility = snapshot.facilities.find((item: any) => item.slotId === this.detailSlotId);
+    const project = snapshot.constructionProjects.find((item: any) => item.slotId === this.detailSlotId);
+    if (!facility && !project) {
+      this.sheetMode = "closed";
+      return;
+    }
+    const source = facility ?? project;
+    const facilityId = source.facilityId as FacilityId;
+    const building = Boolean(project);
+
+    const sheetHeight = 262;
+    const centerY = -height / 2 + sheetHeight / 2 - 6;
+    this.paintRect(this.node, 0, 0, width, height, new Color(12, 56, 86, 96));
+    const sheetTop = centerY + sheetHeight / 2;
+    const dismissHeight = Math.max(0, height / 2 - sheetTop);
+    const dismiss = this.layer("FacilityDismiss", this.node, width, dismissHeight, 0, sheetTop + dismissHeight / 2);
+    this.makeHitTarget(dismiss, () => {
+      this.sheetMode = "closed";
+      this.refresh();
+    });
+
+    const sheet = this.layer("FacilitySheet", this.node, width - 10, sheetHeight, 0, centerY);
+    this.glassPanel(sheet, width - 10, sheetHeight, 28, 250);
+    this.paintRounded(sheet, 0, sheetHeight / 2 - 12, 46, 5, 3, new Color(102, 170, 199, 150));
+    this.makeTextButton(sheet, "×", width / 2 - 46, sheetHeight / 2 - 36, 38, 38, new Color(232, 242, 248, 0), MUTED_TEXT, () => {
+      this.sheetMode = "closed";
+      this.refresh();
+    }, 22);
+
+    const left = -width / 2 + 10;
+    const thumb = this.paintRounded(sheet, left + 48, 66, 84, 84, 20, new Color(224, 243, 250, 240), new Color(255, 255, 255, 235), 1.5);
+    this.addSprite(thumb, this.thumbnailSprite(facilityId), 0, 0, 74, 74);
+
+    this.addLabel(sheet, this.facilityName(facilityId, source.tier), left + 112, 84, width - 190, 26, 20, BLUE_TEXT, false);
+    const statusText = building ? "施工中" : source.isEco ? "生态供能中" : "运行中";
+    const statusColor = building ? new Color(196, 130, 28, 255) : new Color(28, 154, 122, 255);
+    this.addLabel(sheet, `● ${statusText}`, left + 116, 54, 150, 22, 13, statusColor, false);
+
+    const cellWidth = (width - 56) / 2;
+    const cellTint = building ? new Color(255, 243, 226, 250) : new Color(230, 246, 252, 250);
+    const cells: Array<[string, string, SpriteFrame]> = building
+      ? [
+          ["剩余工期", `${project.monthsRemaining} 个月`, this.sprites.build],
+          ["设施等级", this.levelRoman(source.tier), this.sprites.upgrade]
+        ]
+      : [
+          ["产能", `${source.outputMw} MW`, this.sprites.energy],
+          ["运维", `${source.monthlyOpex} / 月`, this.sprites.funds]
+        ];
+    cells.forEach(([label, value, icon], index) => {
+      const x = index === 0 ? -cellWidth / 2 - 8 : cellWidth / 2 + 8;
+      const cell = this.paintRounded(sheet, x, -12, cellWidth, 64, 18, cellTint);
+      this.paintRounded(cell, -cellWidth / 2 + 26, 0, 30, 30, 10, new Color(255, 255, 255, 210));
+      this.addSprite(cell, icon, -cellWidth / 2 + 26, 0, 19, 19);
+      this.addLabel(cell, label, 22, 12, cellWidth - 56, 16, 11, MUTED_TEXT, false);
+      this.addLabel(cell, value, 22, -11, cellWidth - 56, 22, 16, BLUE_TEXT, false);
+    });
+
+    this.makePrimaryButton(sheet, "知道了", 0, -sheetHeight / 2 + 40, width - 44, 52, true, () => {
+      this.sheetMode = "closed";
+      this.refresh();
+    });
+  }
+
   private confirmBuild(candidate: any): void {
     const result = this.cityScreen.queueConstruction(candidate.facilityId, candidate.tier, this.selectedSlotId);
     if (!result.ok || !result.value.result.ok) {
@@ -471,22 +640,82 @@ export class CityView extends UiFactory {
     this.refresh();
   }
 
-  // ---------- 底部入口 ----------
+  // ---------- 底部与侧边入口 ----------
 
-  private drawCityEntries(snapshot: any, height: number): void {
-    const y = -height / 2 + 172;
+  private drawCityEntries(snapshot: any, width: number, height: number): void {
     const entries = this.entryModels(snapshot);
-    const buttonWidth = 106;
-    const gap = 8;
-    const totalWidth = entries.length * buttonWidth + (entries.length - 1) * gap;
+    const radius = 22;
+    const x = width / 2 - 27;
     entries.forEach((entry, index) => {
-      const x = -totalWidth / 2 + buttonWidth / 2 + index * (buttonWidth + gap);
-      this.makeTextButton(this.node, entry.label, x, y, buttonWidth, 46, entry.fill, entry.color, entry.onTap, 15);
+      this.drawCircleButton(x, -32 - index * 60, radius, entry.fill, entry.icon, entry.short, entry.color, entry.onTap);
     });
-    this.drawCapacityChips(snapshot, height, y + 44);
+    this.drawCapacityChip(snapshot, width, height);
+    this.drawBuildButton(snapshot, width, height);
   }
 
-  private entryModels(snapshot: any): Array<{ label: string; fill: Color; color: Color; onTap: () => void }> {
+  private drawCircleButton(
+    x: number,
+    y: number,
+    radius: number,
+    fill: Color,
+    icon: SpriteFrame | null,
+    label: string,
+    color: Color,
+    onTap: () => void
+  ): void {
+    const node = this.layer("CircleButton", this.node, radius * 2, radius * 2, x, y);
+    const g = node.addComponent(Graphics);
+    g.fillColor = new Color(12, 66, 96, 46);
+    g.circle(0, -2, radius);
+    g.fill();
+    g.fillColor = fill;
+    g.circle(0, 0, radius);
+    g.fill();
+    g.strokeColor = new Color(255, 255, 255, 240);
+    g.lineWidth = 1.5;
+    g.circle(0, 0, radius - 1);
+    g.stroke();
+    if (icon) this.addSprite(node, icon, 0, 6, 20, 20);
+    this.addLabel(node, label, 0, icon ? -12 : 0, radius * 2 - 6, 14, icon ? 9 : 12, color, true);
+    this.makeHitTarget(node, onTap);
+  }
+
+  private drawBuildButton(snapshot: any, width: number, height: number): void {
+    const radius = 27;
+    const x = -width / 2 + 10 + radius;
+    const y = -height / 2 + 52;
+    const node = this.layer("BuildButton", this.node, radius * 2, radius * 2, x, y);
+    const g = node.addComponent(Graphics);
+    g.fillColor = new Color(12, 66, 96, 52);
+    g.circle(0, -2.5, radius);
+    g.fill();
+    g.fillColor = new Color(255, 252, 248, 250);
+    g.circle(0, 0, radius);
+    g.fill();
+    g.strokeColor = new Color(255, 203, 122, 255);
+    g.lineWidth = 2;
+    g.circle(0, 0, radius - 1);
+    g.stroke();
+    this.addSprite(node, this.sprites.build, 0, 0, 26, 26);
+    this.makeHitTarget(node, () => {
+      const empty = SLOT_LAYOUT.find((slot) => this.cityScreen.getBuildChoice(slot.id).ok);
+      if (!empty) {
+        this.showToast("本城建设位已满");
+        this.refresh();
+        return;
+      }
+      this.openBuildSheet(empty.id);
+    });
+  }
+
+  private entryModels(snapshot: any): Array<{
+    label: string;
+    short: string;
+    icon: SpriteFrame | null;
+    fill: Color;
+    color: Color;
+    onTap: () => void;
+  }> {
     const technologyUnlocked = snapshot.companyLevel >= 2;
     const technology = this.techScreen.getSnapshot();
     const regionalTech = technology.technologies.find((item: any) => item.techId === "grid_regional");
@@ -507,13 +736,17 @@ export class CityView extends UiFactory {
     return [
       {
         label: "公司",
-        fill: new Color(255, 255, 255, 238),
+        short: "公司",
+        icon: this.sprites.companyExp,
+        fill: new Color(255, 255, 255, 240),
         color: BLUE_TEXT,
         onTap: () => this.openCompany()
       },
       {
         label: techLabel,
-        fill: technologyUnlocked ? new Color(238, 252, 250, 244) : new Color(226, 233, 236, 230),
+        short: "科技",
+        icon: technologyUnlocked ? this.sprites.techSelected : this.sprites.techLocked,
+        fill: technologyUnlocked ? new Color(238, 252, 250, 246) : new Color(226, 233, 236, 232),
         color: technologyUnlocked ? new Color(18, 112, 105, 255) : MUTED_TEXT,
         onTap: () => {
           if (technologyUnlocked) this.openTech();
@@ -525,7 +758,9 @@ export class CityView extends UiFactory {
       },
       {
         label: regionLabel,
-        fill: region.canOpen ? new Color(238, 252, 250, 244) : new Color(226, 233, 236, 230),
+        short: "区域",
+        icon: this.sprites.complete,
+        fill: region.canOpen ? new Color(238, 252, 250, 246) : new Color(226, 233, 236, 232),
         color: region.canOpen ? new Color(18, 112, 105, 255) : MUTED_TEXT,
         onTap: () => {
           if (region.canOpen) this.openRegion();
@@ -538,14 +773,40 @@ export class CityView extends UiFactory {
     ];
   }
 
-  private drawCapacityChips(snapshot: any, height: number, y: number): void {
+  private drawCapacityChip(snapshot: any, width: number, height: number): void {
     const text = `工程队 ${snapshot.globalConstructionQueueActive}/${snapshot.globalConstructionQueueMax} · 建设位 ${snapshot.buildSlotsOccupied}/${snapshot.buildSlotsMax}`;
-    const chip = this.paintRounded(this.node, 0, y, 214, 26, 13, new Color(255, 255, 255, 200));
-    this.addLabel(chip, text, 0, 0, 204, 22, 13, MUTED_TEXT, true);
+    const chipWidth = 172;
+    const chipHeight = 20;
+    const x = -width / 2 + 10 + chipWidth / 2;
+    const y = height / 2 - HUD_SUBROW_Y - 13 - 5 - chipHeight / 2;
+    const chip = this.paintRounded(this.node, x, y, chipWidth, chipHeight, 10, new Color(255, 255, 255, 150));
+    this.addLabel(chip, text, 0, 0, chipWidth - 8, 18, 11, MUTED_TEXT, true);
   }
 
   private drawNextMonthButton(width: number, height: number): void {
-    this.makePrimaryButton(this.node, this.isSettling() ? "结算中…" : "下一月  →", 0, -height / 2 + 46, width - 38, 58, !this.isSettling(), () => this.advanceMonth());
+    const buttonWidth = 148;
+    const buttonHeight = 50;
+    const x = width / 2 - 10 - buttonWidth / 2;
+    const y = -height / 2 + 52;
+    const settling = this.isSettling();
+    const node = this.layer("NextMonth", this.node, buttonWidth, buttonHeight, x, y);
+    this.paintRounded(node, 0, -3, buttonWidth, buttonHeight, buttonHeight / 2, new Color(120, 74, 10, 90));
+    this.paintRounded(
+      node,
+      0,
+      0,
+      buttonWidth,
+      buttonHeight,
+      buttonHeight / 2,
+      settling ? new Color(226, 214, 190, 250) : new Color(255, 188, 62, 255),
+      new Color(255, 219, 148, 255),
+      1.6
+    );
+    this.addLabel(node, settling ? "结算中…" : "下一月", -10, 0, buttonWidth - 52, 28, 19, settling ? MUTED_TEXT : new Color(108, 66, 6, 255), true);
+    this.addLabel(node, "→", buttonWidth / 2 - 26, 0, 28, 28, 20, settling ? MUTED_TEXT : new Color(108, 66, 6, 255), true);
+    this.makeHitTarget(node, () => {
+      if (!settling) this.advanceMonth();
+    });
   }
 
   private advanceMonth(): void {

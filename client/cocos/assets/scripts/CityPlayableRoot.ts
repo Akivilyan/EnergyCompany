@@ -1,5 +1,7 @@
 import {
   _decorator,
+  Camera,
+  Color,
   Component,
   ResolutionPolicy,
   UITransform,
@@ -37,9 +39,17 @@ export class CityPlayableRoot extends Component {
   private viewsReady = false;
 
   onLoad(): void {
-    view.setDesignResolutionSize(390, 844, ResolutionPolicy.FIXED_WIDTH);
+    // 竖屏固定构图：等比铺满后居中留边，避免在宽窗口里被拉伸压扁
+    view.setDesignResolutionSize(390, 844, ResolutionPolicy.SHOW_ALL);
+    this.paintLetterboxBackdrop();
     ensureChineseDefaultForDev();
     void this.mountPlayableSlice();
+  }
+
+  /** 宽窗口留边用深色相机底色，和游戏内的浅色界面形成明确边框。 */
+  private paintLetterboxBackdrop(): void {
+    const camera = this.node.scene?.getComponentInChildren(Camera);
+    if (camera) camera.clearColor = new Color(11, 31, 43, 255);
   }
 
   onDestroy(): void {

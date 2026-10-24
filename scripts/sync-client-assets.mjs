@@ -61,7 +61,7 @@ const runtimeArtFiles = [
   ["icons/runtime/level/icon-level-03-yellow-v1.png", "icons/level-3.png"],
   ["icons/runtime/level/icon-level-04-orange-v1.png", "icons/level-4.png"],
   ["icons/runtime/level/icon-level-05-red-v1.png", "icons/level-5.png"],
-  ["scenes/city-start-v1.jpg", "scenes/city-start.jpg"],
+  ["scenes/city-start-iso-v3.jpg", "scenes/city-start.jpg"],
   ["scenes/city-solar-v1.jpg", "scenes/city-solar.jpg"],
   ["scenes/city-wind-v1.jpg", "scenes/city-wind.jpg"]
 ];
