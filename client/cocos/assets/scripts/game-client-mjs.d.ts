@@ -9,6 +9,7 @@ declare module "*.mjs" {
   export const V0_CONFIG_RESOURCE_BASE: string;
   export function buildConfigBundle(input: ConfigBundleInput): unknown;
   export function mountGameClient(options: any): any;
+  export function setMountedGameClient(client: any): void;
   export function clearMountedGameClient(): void;
   export function ensureChineseDefaultForDev(): void;
 }

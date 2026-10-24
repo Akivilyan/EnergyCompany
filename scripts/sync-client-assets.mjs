@@ -51,7 +51,19 @@ const runtimeArtFiles = [
   ["icons/runtime/action-state/icon-complete-v1.png", "icons/complete.png"],
   ["icons/runtime/action-state/icon-warning-v1.png", "icons/warning.png"],
   ["icons/runtime/clean-supply/icon-clean-supply-fully-clean-v1.png", "icons/clean.png"],
-  ["icons/runtime/clean-supply/icon-clean-supply-needs-improvement-v1.png", "icons/needs-improvement.png"]
+  ["icons/runtime/clean-supply/icon-clean-supply-needs-improvement-v1.png", "icons/needs-improvement.png"],
+  ["icons/runtime/action-state/icon-lock-v1.png", "icons/lock.png"],
+  ["icons/runtime/action-state/icon-upgrade-v1.png", "icons/upgrade.png"],
+  ["icons/runtime/common/icon-detail-v1.png", "icons/detail.png"],
+  ["icons/runtime/common/icon-instant-v1.png", "icons/instant.png"],
+  ["icons/runtime/level/icon-level-01-blue-v1.png", "icons/level-1.png"],
+  ["icons/runtime/level/icon-level-02-green-v1.png", "icons/level-2.png"],
+  ["icons/runtime/level/icon-level-03-yellow-v1.png", "icons/level-3.png"],
+  ["icons/runtime/level/icon-level-04-orange-v1.png", "icons/level-4.png"],
+  ["icons/runtime/level/icon-level-05-red-v1.png", "icons/level-5.png"],
+  ["scenes/city-start-v1.jpg", "scenes/city-start.jpg"],
+  ["scenes/city-solar-v1.jpg", "scenes/city-solar.jpg"],
+  ["scenes/city-wind-v1.jpg", "scenes/city-wind.jpg"]
 ];
 
 if (force) {
@@ -83,6 +95,10 @@ if (!skipConfig) {
 for (const [sourceFile, targetFile] of runtimeArtFiles) {
   const sourcePath = path.join(runtimeArtSrc, sourceFile);
   const targetPath = path.join(runtimeArtDest, targetFile);
+  if (!fs.existsSync(sourcePath)) {
+    console.warn(`art source missing, skipped: ${sourceFile}`);
+    continue;
+  }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   if (!fs.existsSync(targetPath) || fs.readFileSync(sourcePath).compare(fs.readFileSync(targetPath)) !== 0) {
     fs.copyFileSync(sourcePath, targetPath);

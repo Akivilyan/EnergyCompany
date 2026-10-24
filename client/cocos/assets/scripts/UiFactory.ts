@@ -102,6 +102,31 @@ export class UiFactory {
     graphics.fill();
   }
 
+  /** 浅冰蓝玻璃卡片：投影 + 主体 + 描边 + 顶部高光。 */
+  protected glassPanel(
+    parent: Node,
+    width: number,
+    height: number,
+    radius: number,
+    shadowAlpha = 200
+  ): void {
+    this.paintRounded(
+      parent,
+      0,
+      -3,
+      width,
+      height,
+      radius,
+      new Color(12, 66, 96, Math.round(shadowAlpha * 0.28))
+    );
+    const body = this.paintRounded(parent, 0, 0, width, height, radius, new Color(250, 253, 255, 244), new Color(255, 255, 255, 255), 2);
+    const gloss = this.layer("Gloss", body, width - 6, Math.max(10, height * 0.26), 0, height / 2 - Math.max(5, height * 0.13) - 3);
+    const g = gloss.addComponent(Graphics);
+    g.fillColor = new Color(255, 255, 255, 96);
+    g.roundRect(-(width - 6) / 2, -Math.max(10, height * 0.26) / 2, width - 6, Math.max(10, height * 0.26), radius * 0.7);
+    g.fill();
+  }
+
   protected paintRounded(
     parent: Node,
     x: number,
@@ -181,10 +206,21 @@ export class UiFactory {
     x: number,
     y: number,
     width: number,
-    fontSize = 18
+    fontSize = 18,
+    alert = false
   ): void {
-    this.addSprite(parent, icon, x - width / 2 + 18, y, 29, 29);
-    this.addLabel(parent, text, x + 13, y, width - 30, 29, fontSize, BLUE_TEXT, true);
+    this.addSprite(parent, icon, x - width / 2 + 17, y, 28, 28);
+    this.addLabel(
+      parent,
+      text,
+      x + 12,
+      y,
+      width - 28,
+      29,
+      fontSize,
+      alert ? new Color(206, 62, 48, 255) : BLUE_TEXT,
+      true
+    );
   }
 
   protected makeHitTarget(node: Node, onTap: () => void): void {

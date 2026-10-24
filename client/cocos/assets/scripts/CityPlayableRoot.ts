@@ -34,6 +34,7 @@ export class CityPlayableRoot extends Component {
   private techView: TechView | null = null;
   private regionView: RegionView | null = null;
   private overlays: Overlays | null = null;
+  private viewsReady = false;
 
   onLoad(): void {
     view.setDesignResolutionSize(390, 844, ResolutionPolicy.FIXED_WIDTH);
@@ -57,12 +58,20 @@ export class CityPlayableRoot extends Component {
       const companyScreen = client.app.screens.company;
       const techScreen = client.app.screens.tech;
       const regionScreen = client.app.screens.region("MAP-01");
+      const eventsScreen = client.app.screens.events;
 
       this.overlays = new Overlays({
         node: this.node,
         sprites,
+        eventsScreen,
+        runResultScreen: client.app.screens.runResult,
         refresh: () => this.render(),
-        openCompany: () => this.showCompany()
+        openCompany: () => this.showCompany(),
+        restartRun: () => {
+          this.viewsReady = false;
+          clearMountedGameClient();
+          void this.mountPlayableSlice();
+        }
       });
       this.cityView = new CityView({
         node: this.node,
@@ -70,6 +79,7 @@ export class CityPlayableRoot extends Component {
         cityScreen,
         techScreen,
         regionScreen,
+        eventsScreen,
         refresh: () => this.render(),
         openCompany: () => this.showCompany(true),
         openTech: () => this.showTech(),
@@ -196,9 +206,10 @@ export class CityPlayableRoot extends Component {
       this.renderFatal("当前城市不存在");
       return;
     }
+    this.cityView.setReceiptVisible(this.overlays.hasReceipt());
     this.cityView.render(snapshot, width, height);
     this.overlays.render(width, height, {
-      receipt: this.cityView.isSheetClosed(),
+      receipt: this.cityView.isSheetClosed() && !this.overlays.hasPendingDisasterModal(),
       toast: true,
       settling: true,
       levelUp: true

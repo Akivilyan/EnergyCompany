@@ -15,12 +15,22 @@ export interface SpriteCatalog {
   techLocked: SpriteFrame;
   clean: SpriteFrame;
   needsImprovement: SpriteFrame;
+  warning: SpriteFrame;
+  complete: SpriteFrame;
+  lock: SpriteFrame;
+  upgrade: SpriteFrame;
+  detail: SpriteFrame;
+  instant: SpriteFrame;
+  levelBadges: SpriteFrame[];
   windThumbnail: SpriteFrame;
   solarThumbnail: SpriteFrame;
   thermalThumbnail: SpriteFrame;
   windMaster: SpriteFrame;
   solarMaster: SpriteFrame;
   thermalMaster: SpriteFrame;
+  sceneStart: SpriteFrame;
+  sceneSolar: SpriteFrame | null;
+  sceneWind: SpriteFrame | null;
 }
 
 function loadSpriteFrame(path: string): Promise<SpriteFrame> {
@@ -33,6 +43,10 @@ function loadSpriteFrame(path: string): Promise<SpriteFrame> {
       resolve(asset);
     });
   });
+}
+
+function loadOptionalSpriteFrame(path: string): Promise<SpriteFrame | null> {
+  return loadSpriteFrame(path).catch(() => null);
 }
 
 export async function loadSpriteCatalog(): Promise<SpriteCatalog> {
@@ -49,12 +63,22 @@ export async function loadSpriteCatalog(): Promise<SpriteCatalog> {
     techLocked,
     clean,
     needsImprovement,
+    warning,
+    complete,
+    lock,
+    upgrade,
+    detail,
+    instant,
+    levelBadges,
     windThumbnail,
     solarThumbnail,
     thermalThumbnail,
     windMaster,
     solarMaster,
-    thermalMaster
+    thermalMaster,
+    sceneStart,
+    sceneSolar,
+    sceneWind
   ] = await Promise.all([
     loadSpriteFrame("art/icons/funds"),
     loadSpriteFrame("art/icons/energy"),
@@ -68,12 +92,28 @@ export async function loadSpriteCatalog(): Promise<SpriteCatalog> {
     loadSpriteFrame("art/icons/tech-locked"),
     loadSpriteFrame("art/icons/clean"),
     loadSpriteFrame("art/icons/needs-improvement"),
+    loadSpriteFrame("art/icons/warning"),
+    loadSpriteFrame("art/icons/complete"),
+    loadSpriteFrame("art/icons/lock"),
+    loadSpriteFrame("art/icons/upgrade"),
+    loadSpriteFrame("art/icons/detail"),
+    loadSpriteFrame("art/icons/instant"),
+    Promise.all([
+      loadSpriteFrame("art/icons/level-1"),
+      loadSpriteFrame("art/icons/level-2"),
+      loadSpriteFrame("art/icons/level-3"),
+      loadSpriteFrame("art/icons/level-4"),
+      loadSpriteFrame("art/icons/level-5")
+    ]),
     loadSpriteFrame("art/buildings/wind-thumbnail"),
     loadSpriteFrame("art/buildings/solar-thumbnail"),
     loadSpriteFrame("art/buildings/thermal-thumbnail"),
     loadSpriteFrame("art/buildings/wind-master"),
     loadSpriteFrame("art/buildings/solar-master"),
-    loadSpriteFrame("art/buildings/thermal-master")
+    loadSpriteFrame("art/buildings/thermal-master"),
+    loadSpriteFrame("art/scenes/city-start"),
+    loadOptionalSpriteFrame("art/scenes/city-solar"),
+    loadOptionalSpriteFrame("art/scenes/city-wind")
   ]);
   return {
     funds,
@@ -88,11 +128,21 @@ export async function loadSpriteCatalog(): Promise<SpriteCatalog> {
     techLocked,
     clean,
     needsImprovement,
+    warning,
+    complete,
+    lock,
+    upgrade,
+    detail,
+    instant,
+    levelBadges,
     windThumbnail,
     solarThumbnail,
     thermalThumbnail,
     windMaster,
     solarMaster,
-    thermalMaster
+    thermalMaster,
+    sceneStart,
+    sceneSolar,
+    sceneWind
   };
 }

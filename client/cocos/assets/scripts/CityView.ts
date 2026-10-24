@@ -1,18 +1,29 @@
-import { Color, Graphics, Node, Sprite } from "cc";
+import { Color, Graphics, Node, Sprite, UITransform } from "cc";
 import type { FacilityId, SpriteCatalog } from "./PlayableAssets";
 import { BLUE_TEXT, CYAN, MUTED_TEXT, signed, UiFactory, WHITE } from "./UiFactory";
 
 type SheetMode = "closed" | "choose";
 
-const SLOT_POSITIONS = [
-  [-108, 175],
-  [0, 202],
-  [108, 162],
-  [-102, 70],
-  [4, 82],
-  [108, 50],
-  [0, -36]
-] as const;
+interface SlotLayout {
+  id: string;
+  x: number;
+  y: number;
+  scale: number;
+}
+
+/**
+ * 建设位固定在草坪台地上：前排更近、更大，后排更远、更小，
+ * 模拟概念图里的高机位弱透视，避免设施像贴在 UI 上。
+ */
+const SLOT_LAYOUT: SlotLayout[] = [
+  { id: "slot-1", x: -84, y: 34, scale: 0.86 },
+  { id: "slot-2", x: 84, y: 34, scale: 0.86 },
+  { id: "slot-3", x: -118, y: -62, scale: 0.98 },
+  { id: "slot-4", x: 0, y: -56, scale: 0.98 },
+  { id: "slot-5", x: 118, y: -62, scale: 0.98 },
+  { id: "slot-6", x: -70, y: -152, scale: 1.08 },
+  { id: "slot-7", x: 70, y: -152, scale: 1.08 }
+];
 
 export interface CityViewOptions {
   node: Node;
@@ -20,6 +31,7 @@ export interface CityViewOptions {
   cityScreen: any;
   techScreen: any;
   regionScreen: any;
+  eventsScreen: any;
   refresh: () => void;
   openCompany: () => void;
   openTech: () => void;
@@ -39,6 +51,7 @@ export class CityView extends UiFactory {
   private cityScreen: any;
   private readonly techScreen: any;
   private readonly regionScreen: any;
+  private readonly eventsScreen: any;
   private readonly refresh: () => void;
   private readonly openCompany: () => void;
   private readonly openTech: () => void;
@@ -53,6 +66,7 @@ export class CityView extends UiFactory {
   private readonly isSettling: () => boolean;
   private readonly scheduleOnce: (callback: () => void, delaySeconds: number) => void;
   private sheetMode: SheetMode = "closed";
+  private receiptVisible = false;
   private selectedSlotId = "slot-5";
   private selectedFacilityId: FacilityId = "wind";
 
@@ -61,6 +75,7 @@ export class CityView extends UiFactory {
     this.cityScreen = options.cityScreen;
     this.techScreen = options.techScreen;
     this.regionScreen = options.regionScreen;
+    this.eventsScreen = options.eventsScreen;
     this.refresh = options.refresh;
     this.openCompany = options.openCompany;
     this.openTech = options.openTech;
@@ -90,86 +105,77 @@ export class CityView extends UiFactory {
   }
 
   render(snapshot: any, width: number, height: number): void {
-    this.drawCityBackdrop(snapshot, width, height);
+    this.drawSceneBackdrop(snapshot, width, height);
     this.drawHud(snapshot, width, height);
-    this.drawCityField(snapshot, width, height);
+    this.drawCityField(snapshot);
+    this.drawDisasterStrip(snapshot, width);
     if (this.sheetMode !== "closed") this.drawBuildSheet(snapshot, width, height);
     else {
-      this.drawCapacityStatus(snapshot, width, height);
       this.drawCityEntries(snapshot, height);
       this.drawNextMonthButton(width, height);
     }
   }
 
-  private drawCityBackdrop(snapshot: any, width: number, height: number): void {
-    const backdrop = this.layer("CityBackdrop", this.node, width, height, 0, 0);
-    const g = backdrop.addComponent(Graphics);
-    g.fillColor = new Color(75, 193, 241, 255);
-    g.rect(-width / 2, 0, width, height / 2);
-    g.fill();
-    g.fillColor = new Color(35, 161, 214, 255);
-    g.rect(-width / 2, -height / 2, width, height / 2);
-    g.fill();
+  // ---------- 背景 ----------
 
-    g.fillColor = new Color(226, 250, 255, 220);
-    g.circle(-118, height / 2 - 158, 38);
-    g.circle(-76, height / 2 - 166, 52);
-    g.circle(130, height / 2 - 176, 46);
-    g.fill();
-
-    g.fillColor = new Color(113, 204, 102, 255);
-    g.ellipse(-width * 0.56, -height * 0.19, width * 1.12, height * 0.59);
-    g.fill();
-    g.fillColor = new Color(168, 226, 116, 255);
-    g.ellipse(-width * 0.48, -height * 0.13, width * 0.96, height * 0.46);
-    g.fill();
-
-    g.strokeColor = new Color(225, 242, 231, 220);
-    g.lineWidth = 14;
-    g.moveTo(-170, 155);
-    g.bezierCurveTo(-60, 100, 65, 120, 175, 48);
-    g.moveTo(-145, 18);
-    g.bezierCurveTo(-35, 72, 65, -30, 145, -78);
-    g.stroke();
-    g.strokeColor = new Color(133, 173, 158, 180);
-    g.lineWidth = 2;
-    g.moveTo(-170, 155);
-    g.bezierCurveTo(-60, 100, 65, 120, 175, 48);
-    g.moveTo(-145, 18);
-    g.bezierCurveTo(-35, 72, 65, -30, 145, -78);
-    g.stroke();
-
-    this.drawCitySelector(backdrop, snapshot, width);
+  private drawSceneBackdrop(snapshot: any, width: number, height: number): void {
+    const frame = this.sceneFrameFor(snapshot.cityId);
+    if (frame) {
+      const layer = this.layer("CityScene", this.node, width, height, 0, 0);
+      const sprite = layer.addComponent(Sprite);
+      sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      sprite.spriteFrame = frame;
+      // cover：等比铺满，多余部分裁在屏幕外
+      const source = frame.originalSize;
+      const ratio = Math.max(width / source.width, height / source.height);
+      layer.getComponent(UITransform)!.setContentSize(source.width * ratio, source.height * ratio);
+    } else {
+      const fallback = this.layer("CityScene", this.node, width, height, 0, 0);
+      const g = fallback.addComponent(Graphics);
+      g.fillColor = new Color(120, 205, 238, 255);
+      g.rect(-width / 2, -height / 2, width, height);
+      g.fill();
+    }
+    this.drawCitySelector(snapshot, width, height);
   }
 
-  private drawCitySelector(parent: Node, snapshot: any, width: number): void {
+  private sceneFrameFor(cityId: string): any {
+    if (cityId === "CITY-MAP01-02" && this.sprites.sceneSolar) return this.sprites.sceneSolar;
+    if (cityId === "CITY-MAP01-03" && this.sprites.sceneWind) return this.sprites.sceneWind;
+    return this.sprites.sceneStart;
+  }
+
+  private drawCitySelector(snapshot: any, width: number, _height: number): void {
     const region = this.regionScreen.getSnapshot();
     const cities = region.cities.filter((city: any) => city.operable);
     const currentIndex = Math.max(0, cities.findIndex((city: any) => city.cityId === snapshot.cityId));
     const current = cities[currentIndex];
-    const selectorWidth = Math.min(width - 34, 340);
-    const selector = this.layer("CitySelector", parent, selectorWidth, 48, 0, 250);
-    this.paintRounded(selector, 0, 0, selectorWidth, 46, 18, new Color(241, 252, 255, 232), new Color(255, 255, 255, 245), 2);
+    const selectorWidth = Math.min(width - 120, 240);
+    const y = 246;
+    const selector = this.layer("CitySelector", this.node, selectorWidth, 44, 0, y);
+    this.glassPanel(selector, selectorWidth, 40, 20, 238);
+    const badge = this.sprites.levelBadges[Math.min(4, Math.max(0, (snapshot.companyLevel ?? 1) - 1))];
+    if (badge) this.addSprite(selector, badge, -selectorWidth / 2 + 22, 0, 26, 26);
     const name = this.cityDisplayName(snapshot.cityId, current?.displayName);
     this.addLabel(
       selector,
-      cities.length > 1 ? `${name}  ·  ${currentIndex + 1}/${cities.length}` : name,
+      name,
+      10,
       0,
-      0,
-      selectorWidth - (cities.length > 1 ? 104 : 20),
+      selectorWidth - (cities.length > 1 ? 96 : 42),
       28,
       17,
       BLUE_TEXT,
       true
     );
     if (cities.length <= 1) return;
-    const arrowX = selectorWidth / 2 - 26;
-    this.makeTextButton(selector, "‹", -arrowX, 0, 48, 48, new Color(220, 244, 248, 250), BLUE_TEXT, () => {
+    const arrowX = selectorWidth / 2 + 22;
+    this.makeTextButton(this.node, "‹", -arrowX, y, 40, 40, new Color(255, 255, 255, 226), BLUE_TEXT, () => {
       this.switchRelativeCity(cities, currentIndex, -1);
-    }, 29);
-    this.makeTextButton(selector, "›", arrowX, 0, 48, 48, new Color(220, 244, 248, 250), BLUE_TEXT, () => {
+    }, 24);
+    this.makeTextButton(this.node, "›", arrowX, y, 40, 40, new Color(255, 255, 255, 226), BLUE_TEXT, () => {
       this.switchRelativeCity(cities, currentIndex, 1);
-    }, 29);
+    }, 24);
   }
 
   private switchRelativeCity(cities: any[], currentIndex: number, offset: number): void {
@@ -181,7 +187,6 @@ export class CityView extends UiFactory {
     this.clearToast();
     this.clearReceipt();
     this.switchCity(next.cityId);
-    console.warn(`[PLAYABLE-CORE-04] city switched ${next.cityId}`);
   }
 
   private cityDisplayName(cityId: string, fallback?: string): string {
@@ -191,72 +196,177 @@ export class CityView extends UiFactory {
     return fallback?.replace(/（.*）/, "") ?? cityId;
   }
 
+  // ---------- HUD ----------
+
   private drawHud(snapshot: any, width: number, height: number): void {
-    const hudY = height / 2 - 82;
-    const hud = this.layer("CityTopHud", this.node, width - 24, 112, 0, hudY);
-    this.paintRounded(hud, 0, 0, width - 24, 112, 22, new Color(240, 251, 255, 232), new Color(255, 255, 255, 245), 2);
-    this.paintRect(hud, 0, -1, width - 52, 1, new Color(111, 177, 207, 90));
+    const hudWidth = width - 24;
+    const hudHeight = 116;
+    const hudY = height / 2 - 76;
+    const hud = this.layer("CityTopHud", this.node, hudWidth, hudHeight, 0, hudY);
+    this.glassPanel(hud, hudWidth, hudHeight, 22, 246);
 
-    this.addStat(hud, this.sprites.funds, `${snapshot.funds}`, -119, 25, 92);
-    this.addStat(hud, this.sprites.turnIncome, `${signed(snapshot.recurringFundsDeltaEstimate)} / 回合`, 0, 25, 132, 16);
-    this.addStat(hud, this.sprites.calendar, `${snapshot.month}月`, 126, 25, 86);
+    this.addStat(hud, this.sprites.funds, `${snapshot.funds}`, -hudWidth / 2 + 62, 28, 104, 22, snapshot.funds < 0);
+    this.addStat(hud, this.sprites.turnIncome, `${signed(snapshot.recurringFundsDeltaEstimate)} / 月`, 4, 28, 110, 17);
+    this.addStat(hud, this.sprites.calendar, `${snapshot.month}月`, hudWidth / 2 - 56, 28, 92, 20);
 
-    this.addSprite(hud, this.sprites.energy, -149, -31, 28, 28);
-    this.addLabel(hud, "供能", -120, -31, 44, 26, 15, BLUE_TEXT, true);
-    const barX = -91;
-    const barWidth = 206;
-    this.paintRounded(hud, barX + barWidth / 2, -31, barWidth, 24, 12, new Color(209, 231, 237, 255));
+    this.paintRect(hud, 0, 6, hudWidth - 40, 1, new Color(52, 129, 168, 46));
+
+    const barY = -30;
+    this.addSprite(hud, this.sprites.energy, -hudWidth / 2 + 26, barY, 26, 26);
+    this.addLabel(hud, "供能", -hudWidth / 2 + 62, barY, 40, 24, 15, MUTED_TEXT, true);
+    const barX = -hudWidth / 2 + 96;
+    const barWidth = hudWidth - 96 - 104;
+    this.paintRounded(hud, barX + barWidth / 2, barY, barWidth, 22, 11, new Color(206, 226, 233, 255));
     const fillWidth = Math.max(0, Math.min(barWidth, barWidth * snapshot.supplyRatio));
-    if (fillWidth > 1) this.paintRounded(hud, barX + fillWidth / 2, -31, fillWidth, 24, 12, new Color(55, 205, 212, 255));
-    this.addLabel(hud, `${snapshot.effectiveSupplyMw} / ${snapshot.demandMw} MW`, barX + barWidth / 2, -31, barWidth, 24, 14, BLUE_TEXT, true);
-    this.addSprite(hud, snapshot.cityFullyEcoSupply ? this.sprites.clean : this.sprites.needsImprovement, 148, -31, 32, 32);
+    if (fillWidth > 2) {
+      this.paintRounded(
+        hud,
+        barX + fillWidth / 2,
+        barY,
+        fillWidth,
+        22,
+        11,
+        snapshot.supplyRatio > 0.85 ? new Color(52, 202, 146, 255) : new Color(38, 190, 214, 255)
+      );
+    }
+    this.addLabel(hud, `${snapshot.effectiveSupplyMw} / ${snapshot.demandMw}`, barX + barWidth / 2, barY, barWidth, 22, 14, BLUE_TEXT, true);
+    this.addSprite(hud, snapshot.cityFullyEcoSupply ? this.sprites.clean : this.sprites.needsImprovement, hudWidth / 2 - 30, barY, 30, 30);
   }
 
-  private drawCityField(snapshot: any, _width: number, _height: number): void {
+  // ---------- 灾害 ----------
+
+  private drawDisasterStrip(snapshot: any, width: number): void {
+    if (this.sheetMode !== "closed") return;
+    const events = this.eventsScreen?.getSnapshot?.();
+    if (!events) return;
+    const active = events.active?.[0];
+    const upcoming = events.upcoming?.find((item: any) => item.inWarningWindow);
+    if (!active && !upcoming) return;
+
+    const isActive = Boolean(active);
+    const y = 202;
+    const stripWidth = width - 44;
+    const fill = isActive ? new Color(255, 226, 214, 246) : new Color(255, 244, 214, 246);
+    const border = isActive ? new Color(238, 122, 92, 255) : new Color(242, 190, 92, 255);
+    const textColor = isActive ? new Color(158, 52, 32, 255) : new Color(140, 96, 16, 255);
+    const strip = this.layer("DisasterStrip", this.node, stripWidth, 34, 0, y);
+    this.paintRounded(strip, 0, 0, stripWidth, 34, 17, fill, border, 1.5);
+    this.addSprite(strip, this.sprites.warning, -stripWidth / 2 + 18, 0, 18, 18);
+
+    const copy = this.disasterLabel(active ?? upcoming, isActive);
+    this.addLabel(strip, copy, 6, 0, stripWidth - 40, 26, 12, textColor, true);
+  }
+
+  private disasterLabel(entry: any, isActive: boolean): string {
+    if (isActive) {
+      const incomePct = Math.round((entry.incomeMultNum / entry.incomeMultDen) * 100);
+      const demandPct = Math.round((entry.demandMultNum / entry.demandMultDen) * 100);
+      return `${this.disasterTitle(entry.eventId)} 剩${entry.monthsRemaining}月 · 收入${incomePct - 100}% · 需求+${demandPct - 100}%`;
+    }
+    return `${this.disasterTitle(entry.eventId)} ${entry.monthsUntilTrigger}个月后来袭 · 将损失${entry.adjustedCashPenalty}资金`;
+  }
+
+  private disasterTitle(eventId: string): string {
+    if (eventId === "disaster_exam_1") return "寒潮";
+    if (eventId === "disaster_exam_2") return "冰害";
+    if (eventId === "disaster_exam_final") return "终局风暴";
+    return "灾害";
+  }
+
+  setReceiptVisible(visible: boolean): void {
+    this.receiptVisible = visible;
+  }
+
+  // ---------- 城市场地 ----------
+
+  private drawCityField(snapshot: any): void {
     const occupied = new Map<string, any>();
     for (const facility of snapshot.facilities) occupied.set(facility.slotId, { ...facility, kind: "facility" });
     for (const project of snapshot.constructionProjects) occupied.set(project.slotId, { ...project, kind: "project" });
 
     const currentCity = this.regionScreen.getSnapshot().cities.find((city: any) => city.cityId === snapshot.cityId);
-    const slotCount = currentCity?.buildSlotCount ?? SLOT_POSITIONS.length;
-    SLOT_POSITIONS.slice(0, slotCount).forEach(([x, y], index) => {
-      const slotId = `slot-${index + 1}`;
-      const slot = this.layer(`BuildSlot-${index + 1}`, this.node, 76, 76, x, y);
-      const content = occupied.get(slotId);
-      const selected = this.sheetMode !== "closed" && this.selectedSlotId === slotId;
-      this.paintRounded(slot, 0, 0, 70, 58, 18, content ? new Color(223, 242, 229, 215) : new Color(223, 236, 233, 220), selected ? new Color(57, 225, 244, 255) : new Color(255, 255, 255, 225), selected ? 4 : 2);
+    const slotCount = Math.min(currentCity?.buildSlotCount ?? SLOT_LAYOUT.length, SLOT_LAYOUT.length);
+
+    SLOT_LAYOUT.slice(0, slotCount).forEach((slot) => {
+      const content = occupied.get(slot.id);
+      const selected = this.sheetMode !== "closed" && this.selectedSlotId === slot.id;
+      const holder = this.layer(`BuildSlot-${slot.id}`, this.node, 130, 130, slot.x, slot.y);
+      holder.setScale(slot.scale, slot.scale, 1);
 
       if (!content) {
-        this.addLabel(slot, "+", 0, 1, 54, 54, 34, selected ? CYAN : new Color(48, 187, 211, 255), true);
-        this.makeHitTarget(slot, () => this.openBuildSheet(slotId));
+        this.drawEmptyPlot(holder, selected, () => this.openBuildSheet(slot.id));
         return;
       }
-      const facilityId = content.facilityId as FacilityId;
-      const frame = content.kind === "facility" ? this.masterSprite(facilityId) : this.thumbnailSprite(facilityId);
-      const spriteNode = this.addSprite(slot, frame, 0, 21, facilityId === "wind" ? 82 : 92, facilityId === "wind" ? 112 : 92);
-      if (content.kind === "project") {
-        spriteNode.getComponent(Sprite)!.color = new Color(255, 255, 255, 132);
-        this.addSprite(slot, this.sprites.build, -20, -23, 28, 28);
-        this.addLabel(slot, `${content.monthsRemaining}月`, 15, -23, 44, 26, 16, BLUE_TEXT, true);
-      } else {
-        this.paintRounded(slot, 0, -27, 58, 22, 11, new Color(33, 153, 133, 236));
-        this.addLabel(slot, content.tier > 1 ? `${this.levelRoman(content.tier)} · 运行` : "运行中", 0, -27, 56, 22, 14, WHITE, true);
-      }
+      this.drawOccupiedSlot(holder, content, selected, () => this.openBuildSheet(slot.id));
     });
   }
 
-  private drawCapacityStatus(snapshot: any, width: number, height: number): void {
-    const y = -height / 2 + 158;
-    const gap = 8;
-    const chipWidth = (width - 46 - gap) / 2;
-    const queueFull = snapshot.globalConstructionQueueActive >= snapshot.globalConstructionQueueMax;
-    const slotsFull = snapshot.buildSlotsOccupied >= snapshot.buildSlotsMax;
-    const queue = this.layer("GlobalConstructionStatus", this.node, chipWidth, 40, -chipWidth / 2 - gap / 2, y);
-    const slots = this.layer("CityBuildSlotStatus", this.node, chipWidth, 40, chipWidth / 2 + gap / 2, y);
-    this.paintRounded(queue, 0, 0, chipWidth, 40, 14, queueFull ? new Color(255, 231, 190, 246) : new Color(239, 249, 251, 244), new Color(255, 255, 255, 245), 2);
-    this.paintRounded(slots, 0, 0, chipWidth, 40, 14, slotsFull ? new Color(255, 231, 190, 246) : new Color(239, 249, 251, 244), new Color(255, 255, 255, 245), 2);
-    this.addLabel(queue, `公司工程队 ${snapshot.globalConstructionQueueActive}/${snapshot.globalConstructionQueueMax}`, 0, 0, chipWidth - 12, 26, 15, queueFull ? new Color(145, 91, 15, 255) : BLUE_TEXT, true);
-    this.addLabel(slots, `本城建设位 ${snapshot.buildSlotsOccupied}/${snapshot.buildSlotsMax}`, 0, 0, chipWidth - 12, 26, 15, slotsFull ? new Color(145, 91, 15, 255) : BLUE_TEXT, true);
+  private drawEmptyPlot(holder: Node, selected: boolean, onTap: () => void): void {
+    const halo = this.layer("PlotHalo", holder, 96, 96, 0, -24);
+    const h = halo.addComponent(Graphics);
+    h.fillColor = selected ? new Color(255, 255, 255, 132) : new Color(255, 255, 255, 52);
+    h.ellipse(0, 0, 64, 26);
+    h.fill();
+
+    const dashed = this.layer("PlotDash", holder, 96, 96, 0, -24);
+    const d = dashed.addComponent(Graphics);
+    d.lineWidth = 2;
+    d.strokeColor = selected ? new Color(30, 208, 240, 255) : new Color(255, 255, 255, 168);
+    const segments = 10;
+    for (let i = 0; i < segments; i += 1) {
+      const start = (i / segments) * Math.PI * 2;
+      const end = start + (Math.PI * 2) / segments / 2.2;
+      d.arc(0, 0, 32, start, end, false);
+    }
+    d.stroke();
+
+    const plus = this.layer("PlotPlus", holder, 40, 40, 0, -22);
+    const p = plus.addComponent(Graphics);
+    p.fillColor = selected ? new Color(0, 158, 196, 255) : new Color(255, 255, 255, 225);
+    p.roundRect(-10, -2.2, 20, 4.4, 2.2);
+    p.roundRect(-2.2, -10, 4.4, 20, 2.2);
+    p.fill();
+    this.makeHitTarget(holder, onTap);
+  }
+
+  private drawOccupiedSlot(holder: Node, content: any, selected: boolean, onTap: () => void): void {
+    const facilityId = content.facilityId as FacilityId;
+    const shadow = this.layer("GroundShadow", holder, 96, 34, 0, -26);
+    const s = shadow.addComponent(Graphics);
+    s.fillColor = new Color(26, 84, 54, 58);
+    s.ellipse(0, 0, 88, 28);
+    s.fill();
+
+    const size = this.buildingSize(facilityId);
+    const frame = content.kind === "facility" ? this.masterSprite(facilityId) : this.thumbnailSprite(facilityId);
+    const spriteNode = this.addSprite(holder, frame, 0, size.y / 2 - 26, size.x, size.y);
+    const sprite = spriteNode.getComponent(Sprite)!;
+    if (content.kind === "project") sprite.color = new Color(255, 255, 255, 140);
+
+    if (selected) {
+      const glow = this.layer("SelectGlow", holder, 100, 60, 0, -24);
+      const gg = glow.addComponent(Graphics);
+      gg.lineWidth = 3.5;
+      gg.strokeColor = new Color(56, 226, 246, 255);
+      gg.ellipse(0, 0, 86, 30);
+      gg.stroke();
+    }
+
+    if (content.kind === "project") {
+      const chip = this.paintRounded(holder, 0, -30, 74, 26, 13, new Color(255, 186, 61, 244));
+      this.addSprite(chip, this.sprites.build, -23, 0, 18, 18);
+      this.addLabel(chip, `${content.monthsRemaining}月`, 8, 0, 48, 20, 14, new Color(88, 53, 4, 255), true);
+    } else if (content.tier > 1) {
+      const chip = this.paintRounded(holder, 0, -30, 50, 22, 11, new Color(28, 150, 130, 240));
+      this.addLabel(chip, this.levelRoman(content.tier), 0, 0, 44, 18, 13, WHITE, true);
+    }
+    this.makeHitTarget(holder, onTap);
+  }
+
+  private buildingSize(facilityId: FacilityId): { x: number; y: number } {
+    if (facilityId === "wind") return { x: 94, y: 128 };
+    if (facilityId === "solar") return { x: 116, y: 106 };
+    return { x: 118, y: 100 };
   }
 
   private openBuildSheet(slotId: string): void {
@@ -273,51 +383,79 @@ export class CityView extends UiFactory {
     this.clearReceipt();
     this.clearToast();
     this.refresh();
-    console.warn(`[PLAYABLE-CORE-01] slot selected ${slotId}`);
   }
 
+  // ---------- 建设面板 ----------
+
   private drawBuildSheet(snapshot: any, width: number, height: number): void {
-    const sheetHeight = 356;
-    const bottom = -height / 2 + 8;
-    const centerY = bottom + sheetHeight / 2;
-    const sheet = this.layer("BottomContextSheet", this.node, width - 12, sheetHeight, 0, centerY);
-    this.paintRounded(sheet, 0, 0, width - 12, sheetHeight, 26, new Color(240, 249, 252, 247), new Color(255, 255, 255, 255), 2);
-    this.paintRounded(sheet, 0, sheetHeight / 2 - 10, 54, 5, 3, new Color(102, 170, 199, 155));
+    const sheetHeight = 372;
+    const centerY = -height / 2 + sheetHeight / 2 - 6;
+    this.paintRect(this.node, 0, 0, width, height, new Color(12, 56, 86, 96));
+
+    // 面板上方的天空区域也可点收起，不必只靠右上角 ×。
+    const sheetTop = centerY + sheetHeight / 2;
+    const dismissHeight = Math.max(0, height / 2 - sheetTop);
+    const dismiss = this.layer("BuildSheetDismiss", this.node, width, dismissHeight, 0, sheetTop + dismissHeight / 2);
+    this.makeHitTarget(dismiss, () => {
+      this.sheetMode = "closed";
+      this.refresh();
+    });
+
+    const sheet = this.layer("BottomContextSheet", this.node, width - 10, sheetHeight, 0, centerY);
+    this.glassPanel(sheet, width - 10, sheetHeight, 28, 250);
+    this.paintRounded(sheet, 0, sheetHeight / 2 - 12, 46, 5, 3, new Color(102, 170, 199, 150));
+
     const localTop = sheetHeight / 2;
     const choice = this.cityScreen.getBuildChoice(this.selectedSlotId);
     if (!choice.ok) return;
     const candidate = choice.value.candidates.find((item: any) => item.facilityId === this.selectedFacilityId);
     if (!candidate) return;
 
-    this.addLabel(sheet, "选择能源设施", -98, localTop - 35, 184, 28, 22, BLUE_TEXT, false, 0);
-    this.makeTextButton(sheet, "×", 157, localTop - 38, 48, 48, new Color(223, 235, 246, 255), BLUE_TEXT, () => {
+    this.addLabel(sheet, "选择能源设施", -width / 2 + 92, localTop - 38, 150, 28, 21, BLUE_TEXT, false);
+    this.makeTextButton(sheet, "×", width / 2 - 44, localTop - 40, 42, 42, new Color(232, 242, 248, 255), BLUE_TEXT, () => {
       this.sheetMode = "closed";
       this.refresh();
-    }, 25);
+    }, 22);
+
     choice.value.candidates.forEach((item: any, index: number) => {
       const facilityId = item.facilityId as FacilityId;
-      const x = -114 + index * 114;
+      const cardWidth = 102;
+      const gap = 10;
+      const totalWidth = choice.value.candidates.length * cardWidth + (choice.value.candidates.length - 1) * gap;
+      const x = -totalWidth / 2 + cardWidth / 2 + index * (cardWidth + gap);
       const selected = facilityId === this.selectedFacilityId;
-      const card = this.layer(`Candidate-${facilityId}`, sheet, 104, 105, x, localTop - 111);
-      this.paintRounded(card, 0, 0, 102, 103, 17, selected ? new Color(211, 245, 252, 255) : new Color(250, 253, 255, 255), selected ? CYAN : new Color(175, 205, 220, 255), selected ? 3 : 1);
-      this.addSprite(card, this.thumbnailSprite(facilityId), 0, 15, 63, 63);
-      this.addLabel(card, this.facilityName(facilityId, item.tier), 0, -32, 96, 25, 16, BLUE_TEXT, true);
+      const card = this.layer(`Candidate-${facilityId}`, sheet, cardWidth, 112, x, localTop - 118);
+      this.paintRounded(
+        card,
+        0,
+        0,
+        cardWidth,
+        110,
+        18,
+        selected ? new Color(226, 249, 253, 255) : new Color(252, 254, 255, 250),
+        selected ? CYAN : new Color(178, 208, 222, 255),
+        selected ? 3 : 1.5
+      );
+      this.addSprite(card, this.thumbnailSprite(facilityId), 0, 14, 66, 66);
+      this.addLabel(card, this.facilityName(facilityId, item.tier), 0, -36, cardWidth - 10, 24, 16, BLUE_TEXT, true);
       this.makeHitTarget(card, () => {
         this.selectedFacilityId = facilityId;
         this.refresh();
-        console.warn(`[PLAYABLE-CORE-01] candidate selected ${facilityId}`);
       });
     });
-    const detail = this.layer("SelectedFacilityDetail", sheet, width - 44, 78, 0, localTop - 221);
-    this.paintRounded(detail, 0, 0, width - 44, 78, 16, new Color(226, 243, 248, 242));
-    this.addLabel(detail, `发电量  ${candidate.effectiveOutputMw} MW`, -86, 18, 150, 24, 16, BLUE_TEXT, false, 0);
-    this.addLabel(detail, `建设资金  ${candidate.buildCost}`, 86, 18, 150, 24, 16, BLUE_TEXT, false, 0);
-    this.addLabel(detail, `工期  ${candidate.buildMonths} 月`, -86, -18, 150, 24, 16, MUTED_TEXT, false, 0);
-    this.addLabel(detail, `每月运维  ${candidate.monthlyOpex}`, 86, -18, 150, 24, 16, MUTED_TEXT, false, 0);
+
+    const detail = this.layer("SelectedFacilityDetail", sheet, width - 44, 86, 0, localTop - 226);
+    this.paintRounded(detail, 0, 0, width - 44, 86, 18, new Color(232, 246, 250, 246));
+    const detailWidth = (width - 60) / 2;
+    this.addLabel(detail, `发电量 ${candidate.effectiveOutputMw} MW`, -detailWidth / 2, 20, detailWidth, 24, 16, BLUE_TEXT, true);
+    this.addLabel(detail, `建设资金 ${candidate.buildCost}`, detailWidth / 2, 20, detailWidth, 24, 16, BLUE_TEXT, true);
+    this.addLabel(detail, `工期 ${candidate.buildMonths} 月`, -detailWidth / 2, -18, detailWidth, 24, 15, MUTED_TEXT, true);
+    this.addLabel(detail, `每月运维 ${candidate.monthlyOpex}`, detailWidth / 2, -18, detailWidth, 24, 15, MUTED_TEXT, true);
+
     const label = candidate.enabled
-      ? `开工：${this.facilityName(this.selectedFacilityId, candidate.tier)} · 扣 ${candidate.buildCost}`
+      ? `开工 · 扣 ${candidate.buildCost}`
       : this.disabledReason(candidate.disabledReasonKey, snapshot.funds, candidate.buildCost, choice.value.queueActive, choice.value.queueMax);
-    this.makePrimaryButton(sheet, label, 0, -sheetHeight / 2 + 37, width - 44, 58, candidate.enabled, () => this.confirmBuild(candidate));
+    this.makePrimaryButton(sheet, label, 0, -sheetHeight / 2 + 40, width - 44, 58, candidate.enabled, () => this.confirmBuild(candidate));
   }
 
   private confirmBuild(candidate: any): void {
@@ -329,85 +467,85 @@ export class CityView extends UiFactory {
       return;
     }
     this.sheetMode = "closed";
-    this.showToast(`${this.facilityName(this.selectedFacilityId, candidate.tier)} 已开工 · ${candidate.buildMonths}月`);
+    this.showToast(`${this.facilityName(this.selectedFacilityId, candidate.tier)} 已开工 · ${candidate.buildMonths} 个月后并网`);
     this.refresh();
-    const queuedProject = result.value.after.constructionProjects.find((project: any) => project.facilityId === candidate.facilityId);
-    console.warn(`[PLAYABLE-CORE-01] construction queued ${candidate.facilityId} requested=${this.selectedSlotId} actual=${queuedProject?.slotId ?? "missing"}`);
   }
 
+  // ---------- 底部入口 ----------
+
   private drawCityEntries(snapshot: any, height: number): void {
-    const y = -height / 2 + 104;
-    this.makeTextButton(this.node, "公司", -122, y, 104, 48, new Color(236, 247, 252, 248), BLUE_TEXT, () => {
-      this.openCompany();
-      console.warn("[PLAYABLE-CORE-02] company entry opened");
-    }, 16);
+    const y = -height / 2 + 172;
+    const entries = this.entryModels(snapshot);
+    const buttonWidth = 106;
+    const gap = 8;
+    const totalWidth = entries.length * buttonWidth + (entries.length - 1) * gap;
+    entries.forEach((entry, index) => {
+      const x = -totalWidth / 2 + buttonWidth / 2 + index * (buttonWidth + gap);
+      this.makeTextButton(this.node, entry.label, x, y, buttonWidth, 46, entry.fill, entry.color, entry.onTap, 15);
+    });
+    this.drawCapacityChips(snapshot, height, y + 44);
+  }
+
+  private entryModels(snapshot: any): Array<{ label: string; fill: Color; color: Color; onTap: () => void }> {
     const technologyUnlocked = snapshot.companyLevel >= 2;
     const technology = this.techScreen.getSnapshot();
-    const thermal2 = technology.technologies.find((item: any) => item.techId === "thermal_2");
     const regionalTech = technology.technologies.find((item: any) => item.techId === "grid_regional");
-    const techEntryLabel = technology.activeResearch
-      ? `${technology.activeResearch.techId === "grid_regional" ? "电网" : "科技"} · ${technology.activeResearch.monthsRemaining}月`
+    const techLabel = technology.activeResearch
+      ? `科技 ${technology.activeResearch.monthsRemaining}月`
       : regionalTech?.status === "lit"
-        ? "科技 · 电网"
-        : thermal2?.status === "lit"
-        ? "科技 · 火电II"
-        : technologyUnlocked
-          ? "科技 · 已开放"
-          : "科技 · II级";
-    this.makeTextButton(
-      this.node,
-      techEntryLabel,
-      0,
-      y,
-      104,
-      48,
-      technologyUnlocked ? new Color(205, 247, 244, 250) : new Color(207, 218, 224, 245),
-      technologyUnlocked ? new Color(18, 112, 105, 255) : MUTED_TEXT,
-      () => {
-        if (technologyUnlocked) this.openTech();
-        else {
-          this.showToast("公司达到 II 级后开放科技研发");
-          this.refresh();
-        }
-        console.warn(`[PLAYABLE-CORE-03] technology entry ${technologyUnlocked ? "opened" : "locked"}`);
-      },
-      14
-    );
+        ? "科技 · 完成"
+        : "科技";
+
     const region = this.regionScreen.getSnapshot();
     const regionalLink = region.gridLinks.find((item: any) => item.linkType === "region");
     const regionLabel = regionalLink?.status === "finished"
-      ? "区域 · 已并网"
+      ? "区域 · 并网"
       : regionalLink?.status === "building"
-        ? "区域 · 施工中"
-        : region.canOpen
-          ? "区域 · 已开放"
-          : snapshot.companyLevel < 3
-            ? "区域 · III级"
-            : "区域 · 待研发";
-    this.makeTextButton(
-      this.node,
-      regionLabel,
-      122,
-      y,
-      104,
-      48,
-      region.canOpen ? new Color(205, 247, 244, 250) : new Color(207, 218, 224, 245),
-      region.canOpen ? new Color(18, 112, 105, 255) : MUTED_TEXT,
-      () => {
-        if (region.canOpen) {
-          this.openRegion();
-        } else {
-          this.showToast(region.entryGate === "company_level_3" ? "公司达到 III 级后开放区域电网研发" : "请先在科技页点亮区域电网");
-          this.refresh();
-        }
-        console.warn(`[PLAYABLE-CORE-04] region entry ${region.canOpen ? "opened" : region.entryGate}`);
+        ? "区域 · 施工"
+        : "区域";
+
+    return [
+      {
+        label: "公司",
+        fill: new Color(255, 255, 255, 238),
+        color: BLUE_TEXT,
+        onTap: () => this.openCompany()
       },
-      14
-    );
+      {
+        label: techLabel,
+        fill: technologyUnlocked ? new Color(238, 252, 250, 244) : new Color(226, 233, 236, 230),
+        color: technologyUnlocked ? new Color(18, 112, 105, 255) : MUTED_TEXT,
+        onTap: () => {
+          if (technologyUnlocked) this.openTech();
+          else {
+            this.showToast("公司达到 II 级后开放科技研发");
+            this.refresh();
+          }
+        }
+      },
+      {
+        label: regionLabel,
+        fill: region.canOpen ? new Color(238, 252, 250, 244) : new Color(226, 233, 236, 230),
+        color: region.canOpen ? new Color(18, 112, 105, 255) : MUTED_TEXT,
+        onTap: () => {
+          if (region.canOpen) this.openRegion();
+          else {
+            this.showToast(region.entryGate === "company_level_3" ? "公司达到 III 级后开放区域电网" : "请先在科技页点亮区域电网");
+            this.refresh();
+          }
+        }
+      }
+    ];
+  }
+
+  private drawCapacityChips(snapshot: any, height: number, y: number): void {
+    const text = `工程队 ${snapshot.globalConstructionQueueActive}/${snapshot.globalConstructionQueueMax} · 建设位 ${snapshot.buildSlotsOccupied}/${snapshot.buildSlotsMax}`;
+    const chip = this.paintRounded(this.node, 0, y, 214, 26, 13, new Color(255, 255, 255, 200));
+    this.addLabel(chip, text, 0, 0, 204, 22, 13, MUTED_TEXT, true);
   }
 
   private drawNextMonthButton(width: number, height: number): void {
-    this.makePrimaryButton(this.node, this.isSettling() ? "结算中…" : "下一月  →", 0, -height / 2 + 44, width - 38, 54, !this.isSettling(), () => this.advanceMonth());
+    this.makePrimaryButton(this.node, this.isSettling() ? "结算中…" : "下一月  →", 0, -height / 2 + 46, width - 38, 58, !this.isSettling(), () => this.advanceMonth());
   }
 
   private advanceMonth(): void {
@@ -424,18 +562,14 @@ export class CityView extends UiFactory {
       } else {
         this.setReceipt(result.value);
         if (result.value.growth.levelsGained > 0) this.setLevelUpDetail(result.value);
-        const completion = result.value.projectUpdates.find((update: any) => update.state === "completed");
-        const researchCompletion = result.value.research.completed[0];
-        const tierChange = result.value.research.facilityTierChanges[0];
-        console.warn(`[PLAYABLE-CORE-03] month ${result.value.monthTo} settled funds=${signed(result.value.delta.funds)} supply=${result.value.before.effectiveSupplyMw}->${result.value.after.effectiveSupplyMw} exp=${result.value.growth.expBefore}->${result.value.growth.expAfter} level=${result.value.growth.levelBefore}->${result.value.growth.levelAfter} construction=${completion?.facilityId ?? "none"} research=${researchCompletion?.techId ?? "none"} tier=${tierChange ? `${tierChange.tierBefore}->${tierChange.tierAfter}` : "none"}`);
       }
       this.refresh();
-    }, 0.34);
+    }, 0.3);
   }
 
   private disabledReason(reason: string | undefined, funds: number, cost: number, queueActive = 0, queueMax = 0): string {
     if (reason === "insufficient_funds") return `资金不足 · 还差 ${Math.max(0, cost - funds)}`;
-    if (reason === "queue_full") return `公司工程队已满 · ${queueActive}/${queueMax}`;
+    if (reason === "queue_full") return `工程队已满 · ${queueActive}/${queueMax}`;
     if (reason === "slot_occupied") return "本建设位已被占用";
     if (reason === "slots_full") return "本城建设位已满";
     return "结算中";
@@ -448,7 +582,7 @@ export class CityView extends UiFactory {
       return `资金不足 · 还差 ${Math.max(0, candidate.buildCost - (snapshot?.funds ?? 0))}`;
     }
     if (result?.error === "conflict_in_progress" && result.message === "global construction queue full") {
-      return `公司工程队已满 · ${result.context?.queue_active ?? 3}/${result.context?.queue_max ?? 3}`;
+      return `工程队已满 · ${result.context?.queue_active ?? 3}/${result.context?.queue_max ?? 3}`;
     }
     if (result?.error === "conflict_in_progress" && result.message === "city build slots full") return "本城建设位已满";
     if (result?.error === "conflict_in_progress") return "该设施当前不能重复建设";
