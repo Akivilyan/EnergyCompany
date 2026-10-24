@@ -61,7 +61,7 @@
 | 类型、入口装配、编译风险高 | `npm run build` |
 | 层间引用或边界 | `npm run lint:boundaries` |
 | `docs/design/data/vertical-slice-v0/` | `npm run build:client` |
-| `client/cocos/`、客户端入口、同步脚本 | `npm run build:client`、`npm run build`、`npm run lint:boundaries` |
+| `client/cocos/`、客户端入口、同步脚本 | `npm run typecheck:client`、`npm run build:client`、`npm run build`、`npm run lint:boundaries` |
 | 正式 Cocos 玩家切片 | 上述命令 + Cocos 目标尺寸截图与真实点击路线 |
 | 预览页探测 | `npm run check:cocos-preview` |
 | 仅文档 / 看板 / 规则 | 说明无需跑测试 |

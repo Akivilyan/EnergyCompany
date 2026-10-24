@@ -17,6 +17,7 @@
     "prototype:city": "node scripts/design/serve-city-prototype.mjs",
     "prototype:city:check": "node scripts/design/check-city-prototype.mjs",
     "check:cocos-preview": "tsx src/app/previewProbeCli.ts",
+    "typecheck:client": "tsc -p client/cocos/tsconfig.json --noEmit",
     "lint:boundaries": "node scripts/check-sim-boundaries.mjs"
   },
   "devDependencies": {
